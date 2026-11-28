@@ -223,6 +223,7 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
     for t in terms:
         for key in ("role", "direction"):
             if not isinstance(t.get(key), (str, type(None))):
+                # The one terminal's index, not the pin's: it is the one to correct.
                 raise _Refused("not_expressible",
                                f"pad {number} (pad_index {t['pad_index']}) states {key} "
                                f"{t.get(key)!r}, which is no word")
