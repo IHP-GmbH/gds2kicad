@@ -1494,11 +1494,17 @@ def blank_project(title: str, name: str) -> Dict[str, str]:
                       ["lib_symbols"],
                       ["sheet_instances", ["path", _q("/"), ["page", _q("1")]]],
                       ["embedded_fonts", "no"]]) + "\n"
+    return project_files(name, sheet, blank)
+
+
+def project_files(name: str, sheet: str, text: str) -> Dict[str, str]:
+    """File name -> text: a project ``name`` whose root sheet, uuid ``sheet``,
+    is ``text``."""
     project = {"meta": {"filename": f"{name}.kicad_pro", "version": PRO_VERSION},
                "sheets": [[sheet, "Root"]], "boards": [], "text_variables": {},
                "libraries": {"pinned_footprint_libs": [], "pinned_symbol_libs": []}}
     return {f"{name}.kicad_pro": json.dumps(project, indent=2, sort_keys=True) + "\n",
-            f"{name}.kicad_sch": blank}
+            f"{name}.kicad_sch": text}
 
 
 def handout_files(system: System, symbols: List[list], name: str) -> Dict[str, str]:
@@ -1658,12 +1664,18 @@ def main(argv=None) -> int:
                          "--report, --setup or --check")
     ap.add_argument("--name", help="with --handout, the project and sheet name "
                                    "(default: the .chiplet's stem, or with --dies "
-                                   "the output directory's own name)")
+                                   "or --view the output directory's own name)")
     ap.add_argument("--dies", action="append", default=[], metavar="FOLDER",
                     help="with --handout, a die folder; repeat for each die")
     ap.add_argument("--ext-pad-um",
                     help="with --dies, the external pad edge in whole micrometres")
+    ap.add_argument("--view", metavar="VIEW",
+                    help="with --handout, draw the handout sheet of a source file. VIEW "
+                         "is that file's classic view, written by packaging-flow")
     args = ap.parse_args(argv)
+    if args.view is not None:
+        import view_handout     # it draws with this module, so it is loaded late
+        return view_handout.command(ap, args)
     if args.dies or args.ext_pad_um is not None:
         import die_handout     # it draws with this module, so it is loaded late
         return die_handout.command(ap, args)
