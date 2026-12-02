@@ -218,19 +218,21 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
                            f"{what} name {value!r} is not a {SHEET_NAME_WORDS}; KiCad "
                            "would not carry it verbatim",
                            field="terminal", value=value)
+    indexes = ", ".join(str(i) for i in sorted(t["pad_index"] for t in terms))
+    pad = f"{number} (pad_index {indexes})"
     for t in terms:
         for key in ("role", "direction"):
             if not isinstance(t.get(key), (str, type(None))):
+                # The one terminal's index, not the pin's: it is the one to correct.
                 raise _Refused("not_expressible",
-                               f"pad {number} states {key} {t.get(key)!r}, which is no word")
+                               f"pad {number} (pad_index {t['pad_index']}) states {key} "
+                               f"{t.get(key)!r}, which is no word")
     roles = {t.get("role") for t in terms}
     directions = {t.get("direction") for t in terms}
     if len(roles) != 1 or len(directions) != 1:
         raise _Refused("not_expressible",
-                       f"pad {number} is stated with more than one role or direction")
+                       f"pad {pad} is stated with more than one role or direction")
     role, direction = roles.pop(), directions.pop()
-    indexes = ", ".join(str(i) for i in sorted(t["pad_index"] for t in terms))
-    pad = f"{number} (pad_index {indexes})"
     # The contract reader refuses a role that is no contract word but checks a
     # direction only on a newer minor, and schema admission is not run here, so
     # the direction is checked here: a copy to drop once the reader checks

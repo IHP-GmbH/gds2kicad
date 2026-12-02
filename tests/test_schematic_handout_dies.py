@@ -259,7 +259,18 @@ def test_a_direction_that_is_no_word_is_refused(out):
           lambda d: d["terminals"][0].update(direction=["input"]))
     refusals = _refused(out, [folder])
     assert [r["code"] for r in refusals] == ["not_expressible"]
-    assert "no word" in refusals[0]["message"]
+    assert refusals[0]["message"].endswith(
+        "pad CLK (pad_index 0) states direction ['input'], which is no word")
+
+
+def test_a_pad_stated_with_two_roles_names_every_pad_of_the_pin(out):
+    folder = _folder(out / "A", "A", DRIVER)
+    _edit(folder, "die-contract.json",
+          lambda d: d["terminals"][5].update(role="ground"))
+    refusals = _refused(out, [folder])
+    assert [r["code"] for r in refusals] == ["not_expressible"]
+    assert refusals[0]["message"].endswith(
+        "pad VDD (pad_index 4, 5) is stated with more than one role or direction")
 
 
 @pytest.mark.parametrize("role", ["power", "ground", "no_connect"])
