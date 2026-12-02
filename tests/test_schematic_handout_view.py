@@ -366,3 +366,9 @@ def test_view_without_handout_is_a_usage_error(src, capsys):
         g.main(["--view", str(_write(src, VIEW))])
     assert "--view needs --handout: a view is only drawn as a handout" \
         in capsys.readouterr().err
+
+
+def test_a_document_that_is_no_json_object_says_so(src):
+    [(code, message)] = _malformed(src, [VIEW])
+    assert (code, message) == ("malformed_view", f"cannot read the view {src / 'view.json'}: "
+                               f"it is not a JSON object. {vh.WHAT_TO_DO}")

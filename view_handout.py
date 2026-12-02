@@ -181,9 +181,10 @@ def _drawing(symbol: ViewSymbol, value: str, footprint: str) -> None:
 
 
 def _parse(doc) -> View:
-    view = doc.get("view") if isinstance(doc, dict) else None
-    if view != VIEW:
-        raise _Malformed(f"its view key is {view!r}, not {VIEW!r}")
+    if not isinstance(doc, dict):
+        raise _Malformed("it is not a JSON object")
+    if doc.get("view") != VIEW:
+        raise _Malformed(f"its view key is {doc.get('view')!r}, not {VIEW!r}")
     if set(doc) != set(_KEYS):
         raise _Malformed(f"it has the keys {sorted(doc)}, not {', '.join(_KEYS)}")
     if not sheet_stamp.is_stamp(doc["stamp"]):
