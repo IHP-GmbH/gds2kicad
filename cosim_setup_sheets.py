@@ -74,8 +74,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import sexpr_io as sx
+import sheet_emit as emit
 from chiplet_to_kicad_sch import (CHAR_W, GENERATOR, GENERATOR_VERSION, GRID, MARGIN,
-                                  NAME_OFFSET, SCH_VERSION, SETUP_MARKER, WIRE, _FONT,
+                                  NAME_OFFSET, SETUP_MARKER, WIRE, _FONT,
                                   _hookup, _is_ident, _label_len, _paper, _place, _prop, _q,
                                   _refusal, _up, uid)
 from sexpr import sanitize_sexpr_token
@@ -451,26 +452,18 @@ def _hidden(name: str, value: str, at) -> list:
 def _instance(part: Part, shape: _PartShape, ox: float, oy: float, sheet: str,
               project: str, key: str) -> list:
     left, below = ox - shape.half_w, oy + shape.half_h
-    node = ["symbol", ["lib_id", _q(f"{LIB}:{part.lib}")],
-            ["at", sx.num(ox), sx.num(oy), "0"],
-            ["unit", "1"],
-            ["exclude_from_sim", "no" if part.sim else "yes"], ["in_bom", "no"],
-            ["on_board", "yes"], ["dnp", "no"],
-            ["uuid", _q(uid("cosim", key, "symbol", part.ref))],
-            _prop("Reference", part.ref, (ox, oy - shape.half_h - 1.27)),
-            _prop("Value", part.value, (left, below + GRID), justify="left"),
-            _prop("Footprint", "", (ox, oy), hide=True),
-            _prop("Datasheet", "", (ox, oy), hide=True),
-            _prop("Description", "", (ox, oy), hide=True)]
-    node += [_prop(n, v, (left, below + GRID * (2 + i)), justify="left", show_name=True)
-             for i, (n, v) in enumerate(part.fields)]
-    node += [_hidden(n, v, (ox, oy)) for n, v in part.hidden]
-    node += [["pin", _q(pin), ["uuid", _q(uid("cosim", key, "pin", part.ref, pin))]]
-             for pin, _, _ in part.pins]
-    node.append(["instances", ["project", _q(project),
-                               ["path", _q(f"/{sheet}"),
-                                ["reference", _q(part.ref)], ["unit", "1"]]]])
-    items = [node]
+    props = [_prop("Reference", part.ref, (ox, oy - shape.half_h - 1.27)),
+             _prop("Value", part.value, (left, below + GRID), justify="left"),
+             _prop("Footprint", "", (ox, oy), hide=True),
+             _prop("Datasheet", "", (ox, oy), hide=True),
+             _prop("Description", "", (ox, oy), hide=True)]
+    props += [_prop(n, v, (left, below + GRID * (2 + i)), justify="left", show_name=True)
+              for i, (n, v) in enumerate(part.fields)]
+    props += [_hidden(n, v, (ox, oy)) for n, v in part.hidden]
+    items = [emit.placed(f"{LIB}:{part.lib}", (ox, oy), uid("cosim", key, "symbol", part.ref),
+                         props, [(pin, uid("cosim", key, "pin", part.ref, pin))
+                                 for pin, _, _ in part.pins],
+                         project, sheet, part.ref, sim=part.sim, bom=False)]
     for pin, side, net in part.pins:
         px, py, _ = shape.pins[pin]
         items += _hookup(ox + px, oy - py, side, net, "cosim", key, part.ref, pin)
@@ -501,24 +494,13 @@ def sheet_node(system_name: str, role: str, name: Optional[str], parts: List[Par
     sheet = uid("cosim", "sheet", system_name, key)
     project = Path(path).name[:-len(".kicad_sch")]
     libs, items, page_w, page_h = draw(parts, sheet, project, key, MARGIN)
-    title = ["title_block", ["title", _q(f"{system_name} {key}")],
-             ["comment", "1", _q(f"{SETUP_MARKER} sheet: {role}"
-                                 + (f" {SHEET_KEY[role]} {name}" if name else ""))],
-             ["comment", "2", _q(f"generated from {source_name}; netlist this sheet "
-                                 f"on its own")]]
+    comments = [("1", f"{SETUP_MARKER} sheet: {role}"
+                      + (f" {SHEET_KEY[role]} {name}" if name else "")),
+                ("2", f"generated from {source_name}; netlist this sheet on its own")]
     if role in ("bench", "channel"):
-        title += [["comment", "3", _q(ANNOTATION_NOTE)], ["comment", "4", _q(VALUE_NOTE)]]
-    return ["kicad_sch",
-            ["version", SCH_VERSION],
-            ["generator", _q(GENERATOR)],
-            ["generator_version", _q(GENERATOR_VERSION)],
-            ["uuid", _q(sheet)],
-            _paper(page_w, page_h),
-            title,
-            ["lib_symbols", *libs],
-            *items,
-            ["sheet_instances", ["path", _q("/"), ["page", _q("1")]]],
-            ["embedded_fonts", "no"]]
+        comments += [("3", ANNOTATION_NOTE), ("4", VALUE_NOTE)]
+    return emit.sheet(sheet, _paper(page_w, page_h),
+                      emit.title_block(f"{system_name} {key}", *comments), libs, items)
 
 
 def library_text(spec) -> str:
