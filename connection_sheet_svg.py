@@ -27,6 +27,7 @@ import re
 from xml.sax.saxutils import escape
 
 import chiplet_to_kicad_sch as g
+from sexpr import sanitize_sexpr_token
 
 FORM = "connection-sheet/1"
 # Every kind of element the renderer draws, the class it carries.
@@ -75,7 +76,7 @@ _NOT_XML = re.compile("[^\t\n\r\x20-퟿-�\U00010000-\U0010ffff]")
 
 def _shown(value) -> str:
     """A text as the .kicad_sch shows it: KiCad's own substitutions."""
-    return g.sanitize_sexpr_token(value)
+    return sanitize_sexpr_token(value)
 
 
 def refusals(system: "g.System") -> list:

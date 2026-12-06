@@ -331,8 +331,8 @@ class _Sheet:
 
     def _symbol(self, lib_id, at, key, props, pins, ref) -> list:
         return emit.placed(lib_id, at, c.uid("symbol", *key), props,
-                           [(p, c.uid("pin", *key, p)) for p in pins], self.name,
-                           self.sheet, ref)
+                           [(p, c.uid("pin", *key, p)) for p in pins],
+                           project=self.name, sheet_uuid=self.sheet, ref=ref)
 
     def _rail(self, end, side, net, *key) -> None:
         """A wire out from ``end`` to the rail's power symbol."""
@@ -348,8 +348,8 @@ class _Sheet:
                  c._prop("Value", net, at["Value"]),
                  c._prop("Footprint", "", (x, y), hide=True),
                  c._prop("Datasheet", "", (x, y), hide=True)]
-        if "Volts" in at:
-            props.append(c._prop("Volts", volts or "", at["Volts"], show_name=True))
+        props += [c._prop(f, {"Volts": volts or ""}.get(f, ""), at[f], show_name=True)
+                  for f in dh.POWER[name][2]]
         self.items.append(c._wire(end, (x, y), *key))
         self.items.append(self._symbol(f"{c.SYSTEM_LIB}:{name}", (x, y), ("power", *key),
                                        props, ["1"], ref))
@@ -421,7 +421,7 @@ class _Sheet:
                        *([c.ext_pad_symbol("", name=f"{c.SYSTEM_LIB}:{c.EXT_PAD}")]
                          if view.pads else [])]
         title = emit.title_block(self.name, (sheet_stamp.COMMENT, view.stamp))
-        return emit.sheet(self.sheet, c._paper(page_w, page_h), title, lib_symbols,
+        return emit.sheet(self.sheet, emit.paper(page_w, page_h), title, lib_symbols,
                           self.items)
 
 

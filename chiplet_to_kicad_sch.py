@@ -126,8 +126,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 import sexpr_io as sx
 import sheet_emit as emit
 from _paths import atomic_write
-from sexpr import sanitize_sexpr_token
-from sheet_emit import GENERATOR, GENERATOR_VERSION, SCH_VERSION, q as _q
+from sheet_emit import GENERATOR, LIB_TABLE, q as _q, symbol_library
 from _vendor.chiplet_format_io import ChipletFormatError
 from _vendor.chiplet_format_io.footprint_ids import (
     FootprintIdError, die_footprint, ext_pad_footprint)
@@ -154,8 +153,6 @@ EXT_PAD = "EXT_PAD"
 # The handout: a symbol library the student places dies from on a blank sheet.
 HANDOUT_LIB = "chiplet_dies"
 HANDOUT_LIB_FILE = f"{HANDOUT_LIB}.kicad_sym"
-LIB_TABLE = "sym-lib-table"
-SYM_LIB_VERSION = "20241209"
 PRO_VERSION = 3
 
 EXIT_WRITTEN = 0
@@ -199,8 +196,6 @@ LABEL_ROOM = 4             # glyphs beyond the port name kept free for a label
 POWER_TYPES = ("power_in", "power_out")
 FONT_SIZE = 1.27           # every text of the sheet
 _FONT = ["effects", ["font", ["size", sx.num(FONT_SIZE), sx.num(FONT_SIZE)]]]
-_PAPERS = (("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420),
-           ("A1", 841, 594), ("A0", 1189, 841))
 
 
 def uid(*parts) -> str:
@@ -893,13 +888,6 @@ def _place(dies: List[Die], shapes: Dict[str, _Shape], rows=None):
     return origins, page_w, page_h
 
 
-def _paper(width: float, height: float) -> list:
-    for name, w, h in _PAPERS:
-        if width <= w and height <= h:
-            return ["paper", _q(name)]
-    return ["paper", _q("User"), sx.num(_up(width, 10)), sx.num(_up(height, 10))]
-
-
 # --------------------------------------------------------------- schematic
 
 def _symbol_names(dies: List[Die], shapes: Dict[str, _Shape]) -> Dict[str, str]:
@@ -1194,7 +1182,7 @@ def schematic_node(system: System, base_sha256: str, project: str,
         items.append(emit.placed(f"{LIB}:{sym_names[d.id]}", (ox, oy), uid("symbol", d.id),
                                  props, [(t.name, uid("pin", d.id, t.name))
                                          for t in d.terminals],
-                                 project, sheet, d.id))
+                                 project=project, sheet_uuid=sheet, ref=d.id))
         for p in lay.die_pins(d):
             items += _hookup(*p.end, p.side, p.net, d.id, p.terminal.name,
                              flag=p.hookup != BARE)
@@ -1204,7 +1192,7 @@ def schematic_node(system: System, base_sha256: str, project: str,
         items.append(_pad_instance(p.carrier.id, t.name, t.footprint, p.at, sheet, project))
         items += _hookup(*p.end, "left", p.net, p.carrier.id, t.name)
 
-    return emit.sheet(sheet, _paper(page_w, page_h), title, lib_symbols,
+    return emit.sheet(sheet, emit.paper(page_w, page_h), title, lib_symbols,
                       items + band_items)
 
 
@@ -1223,7 +1211,8 @@ def _pad_instance(cid: str, pad: str, footprint: str, at: Tuple[float, float],
              _prop(IDENTITY_PROPERTY, cid, (x, y), hide=True),
              _prop(PAD_ID_PROPERTY, pad, (x, y), hide=True)]
     return emit.placed(f"{SYSTEM_LIB}:{EXT_PAD}", at, uid("symbol", cid, pad), props,
-                       [("1", uid("pin", cid, pad))], project, sheet, pad)
+                       [("1", uid("pin", cid, pad))], project=project, sheet_uuid=sheet,
+                       ref=pad)
 
 
 def _load_pin_lists(pins: Dict[str, str]) -> Tuple[List[dict], Dict[str, Optional[list]]]:
@@ -1421,26 +1410,11 @@ def handout_symbols(system: System, chiplet: dict) -> Tuple[List[list], List[dic
     return symbols, refusals
 
 
-def _table_text(*libs: Tuple[str, str, str]) -> str:
-    """A ``sym-lib-table`` naming each ``(lib, file, descr)`` by ``${KIPRJMOD}``."""
-    return sx.dumps(["sym_lib_table", ["version", "7"],
-                     *(["lib", ["name", _q(lib)], ["type", _q("KiCad")],
-                        ["uri", _q(f"${{KIPRJMOD}}/{lib_file}")], ["options", _q("")],
-                        ["descr", _q(descr)]] for lib, lib_file, descr in libs)]) + "\n"
-
-
 _HANDOUT_ROW = (HANDOUT_LIB, HANDOUT_LIB_FILE, "chiplet die symbols")
 
 
 def _handout_table() -> str:
-    return _table_text(_HANDOUT_ROW)
-
-
-def symbol_library(symbols: List[list]) -> str:
-    """A ``.kicad_sym`` library holding ``symbols``."""
-    return sx.dumps(["kicad_symbol_lib", ["version", SYM_LIB_VERSION],
-                     ["generator", _q(GENERATOR)],
-                     ["generator_version", _q(GENERATOR_VERSION)], *symbols]) + "\n"
+    return emit.lib_table(_HANDOUT_ROW)
 
 
 def blank_project(title: str, name: str) -> Dict[str, str]:
@@ -1491,7 +1465,7 @@ def write_handout(out_dir, files: Dict[str, str], refusals: List[dict],
         raise SchematicRefused(refusals + [_refusal(
             "handout_dir", f"{out_dir} is there and is not a directory")])
     refusals = list(refusals)
-    if _differs(out_dir / LIB_TABLE, _table_text(*libs)):
+    if _differs(out_dir / LIB_TABLE, emit.lib_table(*libs)):
         named = " and ".join(f"{lib} (uri ${{KIPRJMOD}}/{lib_file})"
                              for lib, lib_file, _descr in libs)
         refusals.append(_refusal(

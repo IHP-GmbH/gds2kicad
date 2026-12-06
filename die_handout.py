@@ -47,6 +47,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 import chiplet_to_kicad_sch as c
 import sexpr_io as sx
+import sheet_emit as emit
 from _vendor.chiplet_format_io import (
     ChipletFormatError, _parse_contract_version, check_contract_version)
 from _vendor.chiplet_format_io.die_contract import (
@@ -97,13 +98,13 @@ def _technology(data: dict) -> None:
     mapped = TECHNOLOGY_OF_PDK.get(pdk)
     if stated is not None and mapped is not None and stated != mapped:
         raise Refused("die_folder", f"{CONTRACT} attests process {pdk!r}, which maps "
-                                     f"to {mapped!r}, and states technology {stated!r}")
+                                    f"to {mapped!r}, and states technology {stated!r}")
     technology = stated if stated is not None else mapped
     if not isinstance(technology, str) or not technology:
         raise Refused("die_folder",
-                       f"process {pdk!r} maps to no technology "
-                       f"({', '.join(sorted(TECHNOLOGY_OF_PDK))} do) and {CONTRACT} "
-                       "states no process.technology")
+                      f"process {pdk!r} maps to no technology "
+                      f"({', '.join(sorted(TECHNOLOGY_OF_PDK))} do) and {CONTRACT} "
+                      "states no process.technology")
 
 
 def _supply(data: dict) -> None:
@@ -111,7 +112,7 @@ def _supply(data: dict) -> None:
     stamped = _parse_contract_version(data.get("version"))
     if data.get("supply_domains") is not None and stamped is not None and stamped < (1, 2):
         raise Refused("die_folder", f"supply_domains is a die contract 1.2 key, and "
-                                     f"{CONTRACT} is {data.get('version')!r}")
+                                    f"{CONTRACT} is {data.get('version')!r}")
     try:
         read_supply_domains(data, CONTRACT,
                             above_floor=stamped is not None and stamped > (1, 2))
@@ -138,15 +139,15 @@ def _ports(rel: str, document: dict) -> None:
         if not isinstance(port, str) or not port:
             what = f"pad {name!r} serves no port" if any_port else "the die states no ports"
             raise Refused("unported_pads",
-                           f"{rel}: {what}; a source wires the ports its dies state, so "
-                           "put the pad on a port in the inventory, or regenerate the die")
+                          f"{rel}: {what}; a source wires the ports its dies state, so "
+                          "put the pad on a port in the inventory, or regenerate the die")
         if isinstance(ordinal, bool) or not isinstance(ordinal, int):
             raise Refused("die_folder", f"{rel}: pad {name!r} carries no ordinal")
         facts = (str(row.get("direction", "")).upper(), str(row.get("role", "")).upper(),
                  str(row.get("net", "")))
         if stated.setdefault(port, facts) != facts:
             raise Refused("die_folder",
-                           f"{rel}: port {port!r} is stated as {stated[port]} and as {facts}")
+                          f"{rel}: port {port!r} is stated as {stated[port]} and as {facts}")
         if ordinal in ordinals.setdefault(port, set()):
             raise Refused("die_folder", f"{rel}: port {port!r} repeats an ordinal")
         ordinals[port].add(ordinal)
@@ -199,14 +200,14 @@ def _agree(bound: BoundContract):
                          + [("inventory", *p) for p in set(held) - contract])
         shown = ", ".join(f"{side} ({name}, {index})" for side, name, index in missing[:3])
         raise Refused("contract_pads_differ",
-                       f"the contract and the inventory do not name the same pads ({shown})")
+                      f"the contract and the inventory do not name the same pads ({shown})")
     check_terminals(bound, require_equality=True)
     for pin in numbered:
         row = held[(pin.name, pin.pad_index)]
         if (pin.port, pin.ordinal) != (row.get("port"), row.get("ordinal")):
             raise Refused("contract_pads_differ",
-                           "the contract and the inventory disagree on which port a pad "
-                           "serves")
+                          "the contract and the inventory disagree on which port a pad "
+                          "serves")
     return numbered
 
 
@@ -215,9 +216,9 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
     for value, what in ((number, "pad"), (port, "port")):
         if not is_sheet_name(value):
             raise Refused("unmappable_name",
-                           f"{what} name {value!r} is not a {SHEET_NAME_WORDS}; KiCad "
-                           "would not carry it verbatim",
-                           field="terminal", value=value)
+                          f"{what} name {value!r} is not a {SHEET_NAME_WORDS}; KiCad "
+                          "would not carry it verbatim",
+                          field="terminal", value=value)
     indexes = ", ".join(str(i) for i in sorted(t["pad_index"] for t in terms))
     pad = f"{number} (pad_index {indexes})"
     for t in terms:
@@ -225,13 +226,13 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
             if not isinstance(t.get(key), (str, type(None))):
                 # The one terminal's index, not the pin's: it is the one to correct.
                 raise Refused("not_expressible",
-                               f"pad {number} (pad_index {t['pad_index']}) states {key} "
-                               f"{t.get(key)!r}, which is no word")
+                              f"pad {number} (pad_index {t['pad_index']}) states {key} "
+                              f"{t.get(key)!r}, which is no word")
     roles = {t.get("role") for t in terms}
     directions = {t.get("direction") for t in terms}
     if len(roles) != 1 or len(directions) != 1:
         raise Refused("not_expressible",
-                       f"pad {pad} is stated with more than one role or direction")
+                      f"pad {pad} is stated with more than one role or direction")
     role, direction = roles.pop(), directions.pop()
     # The contract reader refuses a role that is no contract word but checks a
     # direction only on a newer minor, and schema admission is not run here, so
@@ -239,9 +240,9 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
     # directions as it checks roles.
     if direction is not None and direction not in TERMINAL_DIRECTIONS:
         raise Refused("not_expressible",
-                       f"pad {pad} has direction {direction!r}, which the die contract does "
-                       f"not have. A direction is one of {', '.join(TERMINAL_DIRECTIONS)}. "
-                       f"Correct it in {CONTRACT}.")
+                      f"pad {pad} has direction {direction!r}, which the die contract does "
+                      f"not have. A direction is one of {', '.join(TERMINAL_DIRECTIONS)}. "
+                      f"Correct it in {CONTRACT}.")
     # A signal with no direction is not a key of the table; it is passive.
     if (role, direction) == ("signal", None):
         kind = "passive"
@@ -249,9 +250,9 @@ def _pin(number: str, terms: List[dict], port: str) -> c.Terminal:
         kind = KICAD_TYPE_OF_TERMINAL.get((role, direction))
     if kind is None:
         raise Refused("not_expressible",
-                       f"pad {pad} has role {role!r} and direction {direction!r}, "
-                       "which this handout draws no pin for. Report it as a defect of the "
-                       "flow.")
+                      f"pad {pad} has role {role!r} and direction {direction!r}, "
+                      "which this handout draws no pin for. Report it as a defect of the "
+                      "flow.")
     return c.Terminal(number, port, kind, "")
 
 
@@ -264,10 +265,10 @@ def _jumpers(groups: Dict[str, list], terms: Dict[tuple, dict]) -> bool:
         role = terms[(pins[0].name, pins[0].pad_index)].get("role")
         if role not in ("power", "ground"):
             raise Refused("undeclared_tie",
-                           f"pad {number} repeats on {len(pins)} pads of role {role!r}, "
-                           "not one power or ground port, so the die does not say they "
-                           "are tied; give each pad its own name, or put them on one "
-                           "power or ground port", value=number)
+                          f"pad {number} repeats on {len(pins)} pads of role {role!r}, "
+                          "not one power or ground port, so the die does not say they "
+                          "are tied; give each pad its own name, or put them on one "
+                          "power or ground port", value=number)
     return bool(repeated)
 
 
@@ -295,9 +296,9 @@ def _die_field(folder: Path, out_dir: Path) -> str:
     inside = [rel for rel in rels if rel != "." and ".." not in Path(rel).parts]
     if not inside:
         raise Refused("die_folder",
-                       f"not inside the handout directory {out_dir}; put the die "
-                       "folders under it, since a placed die names its folder relative "
-                       "to the .chiplet source beside the project")
+                      f"not inside the handout directory {out_dir}; put the die "
+                      "folders under it, since a placed die names its folder relative "
+                      "to the .chiplet source beside the project")
     die = Path(inside[0]).as_posix()
     why = path_rule(die)
     if why:
@@ -342,8 +343,8 @@ def draw(folder: Path, die: str) -> Drawn:
         raise Refused("unmappable_name", str(exc), field="top_cell", value=cell)
     if not c._is_ident(cell):
         raise Refused("unmappable_name",
-                       f"top cell {cell!r} is not a {c.IDENT_RULE}, so it cannot name "
-                       "its library symbol", field="top_cell", value=cell)
+                      f"top cell {cell!r} is not a {c.IDENT_RULE}, so it cannot name "
+                      "its library symbol", field="top_cell", value=cell)
     try:
         numbered = _agree(bound)
     except DieContractError as exc:
@@ -403,18 +404,18 @@ def power_symbol(name: str, lib: Optional[str] = None) -> list:
              c._prop("Footprint", "", hide=True),
              c._prop("Datasheet", "", hide=True)]
     props += [c._prop(field, "", at[field], show_name=True) for field in extra]
-    return ["symbol", c._q(f"{lib}:{name}" if lib else name), ["power"],
+    return ["symbol", emit.q(f"{lib}:{name}" if lib else name), ["power"],
             ["pin_names", ["offset", sx.num(0)]],
             ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
             *props,
-            ["symbol", c._q(f"{name}_0_1"),
+            ["symbol", emit.q(f"{name}_0_1"),
              *(["polyline", c._pts(line),
                 ["stroke", ["width", "0"], ["type", "default"]], ["fill", ["type", "none"]]]
                for line in outline)],
-            ["symbol", c._q(f"{name}_1_1"),
+            ["symbol", emit.q(f"{name}_1_1"),
              ["pin", "power_in", "line", ["at", "0", "0", "90" if side > 0 else "270"],
-              ["length", "0"], ["hide", "yes"], ["name", c._q(name), c._FONT],
-              ["number", c._q("1"), c._FONT]]],
+              ["length", "0"], ["hide", "yes"], ["name", emit.q(name), c._FONT],
+              ["number", emit.q("1"), c._FONT]]],
             ["embedded_fonts", "no"]]
 
 
@@ -485,9 +486,9 @@ def handout_files(dies: List[list], pad_footprint: Optional[str],
     carries ``pad_footprint``, the library of ``dies``, their table and the
     ``project`` files."""
     system = [*map(power_symbol, POWER), c.ext_pad_symbol(pad_footprint)]
-    return {SYSTEM_LIB_FILE: c.symbol_library(system),
-            c.HANDOUT_LIB_FILE: c.symbol_library(dies),
-            c.LIB_TABLE: c._table_text(*LIBS),
+    return {SYSTEM_LIB_FILE: emit.symbol_library(system),
+            c.HANDOUT_LIB_FILE: emit.symbol_library(dies),
+            emit.LIB_TABLE: emit.lib_table(*LIBS),
             **project}
 
 
