@@ -163,6 +163,22 @@ def test_the_view_as_written_reads_back(src):
     assert _drawn(form, view) == _expected(view)
 
 
+def _die_named_j1(view):
+    """A die whose id is J1: the entries skip it and are J2 and J3."""
+    text = json.dumps(view)
+    for old, new in (('"J2"', '"J3"'), ('"J1"', '"J2"'), ('"U1"', '"J1"')):
+        text = text.replace(old, new)
+    return json.loads(text)
+
+
+def test_a_die_named_like_an_entry_reads_back(src):
+    view = _die_named_j1(_as_written(VIEW))
+    assert [s["ref"] for s in view["body"]["symbols"]] == ["J1", "U2", "J2", "J3"]
+    form = _read(_draw(src, view))
+    assert form["refusals"] == []
+    assert _drawn(form, view) == _expected(view)
+
+
 def test_bare_pins_are_on_no_net_and_unflagged(src):
     form = _read(_draw(src))
     alone = {tuple(n["endpoints"][0]) for n in form["nets"]
