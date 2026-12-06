@@ -330,6 +330,17 @@ def test_the_command_line_writes_the_handout(src):
     assert _comment_2(src / "system" / "system.kicad_sch") == [STAMP]
 
 
+def test_the_name_is_given_for_a_handout_written_elsewhere(src):
+    """packaging-flow names the handout after the file when the folder it
+    writes into is not named so; the bytes are those of a folder named so."""
+    view = _write(src, VIEW)
+    assert g.main(["--handout", "system", "--view", str(view)]) == g.EXIT_WRITTEN
+    named = {p.name: p.read_bytes() for p in (src / "system").iterdir()}
+    assert g.main(["--handout", "tmp_out", "--view", str(view),
+                   "--name", "system"]) == g.EXIT_WRITTEN
+    assert {p.name: p.read_bytes() for p in (src / "tmp_out").iterdir()} == named
+
+
 def test_there_is_no_stamp_option(src, capsys):
     with pytest.raises(SystemExit):
         g.main(["--handout", "system", "--view", str(_write(src, VIEW)), "--stamp", STAMP])
