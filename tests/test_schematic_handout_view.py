@@ -142,6 +142,27 @@ def test_the_drawing_reads_back_as_the_view(src):
     assert _drawn(form) == _expected(VIEW)
 
 
+def _as_written(view):
+    """The view as packaging-flow writes it: form 1.4, a method always stated
+    and a thickness left open, an external net named <instance>_<port> and an
+    unplaced entry with an empty Edge."""
+    four = _as_1_4(view)
+    u1 = four["body"]["symbols"][0]
+    u1["fields"]["Method"] = "flip_chip"
+    four["body"]["symbols"][3]["fields"]["Edge"] = ""
+    for net in four["body"]["nets"]:
+        if net["name"] == "DOUT":
+            net["name"] = "U1_OUT"
+    return four
+
+
+def test_the_view_as_written_reads_back(src):
+    view = _as_written(VIEW)
+    form = _read(_draw(src, view))
+    assert form["refusals"] == []
+    assert _drawn(form, view) == _expected(view)
+
+
 def test_bare_pins_are_on_no_net_and_unflagged(src):
     form = _read(_draw(src))
     alone = {tuple(n["endpoints"][0]) for n in form["nets"]
