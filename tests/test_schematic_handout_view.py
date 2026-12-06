@@ -185,6 +185,14 @@ def test_the_stamp_is_comment_2_and_the_sheet_digest(src):
     assert _read(out)["front_end"]["sheet_digest"] == STAMP
 
 
+@pytest.mark.parametrize("stamp", ["sheet-digest/7:" + "f" * 64,
+                                   "sheet-digest/12:" + "0123456789abcdef" * 4])
+def test_a_stamp_of_any_version_is_written_as_given(src, stamp):
+    out = _draw(src, {**VIEW, "stamp": stamp})
+    assert _comment_2(out / "system.kicad_sch") == [stamp]
+    assert _read(out)["front_end"]["sheet_digest"] == stamp
+
+
 def test_a_die_folder_handout_has_no_comment_2_and_no_key(src):
     out = src / "dies_only"
     folder = _folder(out / "dies" / "TX", "TX", TX)
