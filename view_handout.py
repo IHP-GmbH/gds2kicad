@@ -57,6 +57,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import chiplet_to_kicad_sch as c
 import die_handout as dh
 import sexpr_io as sx
+import sheet_emit as emit
 import sheet_stamp
 from _vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 
@@ -329,17 +330,9 @@ class _Sheet:
         self.power = 0
 
     def _symbol(self, lib_id, at, key, props, pins, ref) -> list:
-        x, y = at
-        return ["symbol", ["lib_id", c._q(lib_id)],
-                ["at", sx.num(x), sx.num(y), "0"], ["unit", "1"],
-                ["exclude_from_sim", "no"], ["in_bom", "yes"],
-                ["on_board", "yes"], ["dnp", "no"],
-                ["uuid", c._q(c.uid("symbol", *key))],
-                *props,
-                *(["pin", c._q(p), ["uuid", c._q(c.uid("pin", *key, p))]] for p in pins),
-                ["instances", ["project", c._q(self.name),
-                               ["path", c._q(f"/{self.sheet}"),
-                                ["reference", c._q(ref)], ["unit", "1"]]]]]
+        return emit.placed(lib_id, at, c.uid("symbol", *key), props,
+                           [(p, c.uid("pin", *key, p)) for p in pins], self.name,
+                           self.sheet, ref)
 
     def _rail(self, end, side, net, *key) -> None:
         """A wire out from ``end`` to the rail's power symbol."""
@@ -423,24 +416,13 @@ class _Sheet:
 
         cells = sorted({d.cell: d for d in drawn.values()}.items())
         used = {_CLASSES[cls] for cls, _v in view.rails.values()}
-        lib_symbols = ["lib_symbols",
-                       *(d.symbol(lib=c.HANDOUT_LIB) for _cell, d in cells),
+        lib_symbols = [*(d.symbol(lib=c.HANDOUT_LIB) for _cell, d in cells),
                        *(dh._power_symbol(n, lib=c.SYSTEM_LIB) for n in dh._POWER if n in used),
                        *([c.ext_pad_symbol("", name=f"{c.SYSTEM_LIB}:{c.EXT_PAD}")]
                          if view.pads else [])]
-        title = ["title_block", ["title", c._q(self.name)],
-                 ["comment", sheet_stamp.COMMENT, c._q(view.stamp)]]
-        return ["kicad_sch",
-                ["version", c.SCH_VERSION],
-                ["generator", c._q(c.GENERATOR)],
-                ["generator_version", c._q(c.GENERATOR_VERSION)],
-                ["uuid", c._q(self.sheet)],
-                c._paper(page_w, page_h),
-                title,
-                lib_symbols,
-                *self.items,
-                ["sheet_instances", ["path", c._q("/"), ["page", c._q("1")]]],
-                ["embedded_fonts", "no"]]
+        title = emit.title_block(self.name, (sheet_stamp.COMMENT, view.stamp))
+        return emit.sheet(self.sheet, c._paper(page_w, page_h), title, lib_symbols,
+                          self.items)
 
 
 def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
