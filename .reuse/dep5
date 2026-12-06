@@ -61,3 +61,10 @@ Comment: Small sheets drawn by a script, each with the netlist (sheet.net) and
  ERC report (erc.json) kicad-cli 9.99.0 wrote for it; tests/test_kicad_sch_netlist.py
  reads them. The sheets' generator line was renamed afterwards; the netlist does
  not read it.
+
+Files: tests/data/frozen/classic_view/* tests/data/frozen/classic_view.SOURCE
+Copyright: 2026 IHP GmbH
+License: Apache-2.0
+Comment: Byte copy of chiplet-spec's classic view fixture, the view and the die
+ folders it names, unchanged; the commit and each file's sha256 are in
+ tests/data/frozen/classic_view.SOURCE.

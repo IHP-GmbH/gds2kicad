@@ -43,7 +43,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 import chiplet_to_kicad_sch as c
 import sexpr_io as sx
@@ -305,9 +305,35 @@ def _die_field(folder: Path, out_dir: Path) -> str:
     return die
 
 
-def _read(folder: Path, out_dir: Path) -> Tuple[str, str, list]:
-    """``(cell, die, symbol)`` for one folder, or :class:`_Refused`."""
-    die = _die_field(folder, out_dir)
+class Drawn(NamedTuple):
+    """One die folder as the handout draws it: its top cell, its ``Die``
+    field, the symbol's model and shape, its footprint and whether its
+    repeated pad numbers are jumpers."""
+    cell: str
+    die: str
+    model: c.Die
+    shape: c._Shape
+    footprint: str
+    jumpers: bool
+
+    def symbol(self, lib: Optional[str] = None) -> list:
+        """The library symbol, named ``lib:cell`` when ``lib`` is given (a
+        sheet's cached copy), else ``cell``."""
+        below = -self.shape.half_h - c.GRID
+        fields = (c._prop("Die", self.die, (0, below), hide=True),
+                  c._prop("Method", "", (0, below), show_name=True),
+                  c._prop("Thickness_um", "", (0, below - c.GRID), show_name=True))
+        return c._lib_symbol(self.cell, self.model, self.shape, lib=lib,
+                             footprint=self.footprint, fields=fields, jumpers=self.jumpers)
+
+
+def _read(folder: Path, out_dir: Path) -> Drawn:
+    """One folder inside ``out_dir``, or :class:`_Refused`."""
+    return draw(folder, _die_field(folder, out_dir))
+
+
+def draw(folder: Path, die: str) -> Drawn:
+    """The folder ``folder``, its ``Die`` field ``die``, or :class:`_Refused`."""
     bound = _bound(folder)
     cell = bound.contract["die"].get("top_cell")
     try:
@@ -330,14 +356,15 @@ def _read(folder: Path, out_dir: Path) -> Tuple[str, str, list]:
                                     pins[0].port)
                                for number, pins in groups.items()])
     jumpers = _jumpers(groups, terms)
+    return Drawn(cell, die, model, shape_of(model), footprint, jumpers)
+
+
+def shape_of(model: c.Die, net_of=None) -> c._Shape:
+    """The symbol's shape: power and ground pins on the left, every other pin
+    on the right. ``net_of`` widens only the envelope, by the labels a sheet
+    puts on the pins; the pins and the body are the same with or without it."""
     cols = c._columns(model, inner="right", net_of={}, nets={}, die_ids=frozenset())
-    shape = c._shape(model, cols, {}, "right", reference="U?")
-    below = -shape.half_h - c.GRID
-    fields = (c._prop("Die", die, (0, below), hide=True),
-              c._prop("Method", "", (0, below), show_name=True),
-              c._prop("Thickness_um", "", (0, below - c.GRID), show_name=True))
-    return cell, die, c._lib_symbol(cell, model, shape, lib=None, footprint=footprint,
-                                    fields=fields, jumpers=jumpers)
+    return c._shape(model, cols, net_of or {}, "right", reference="U?")
 
 
 _HALF = c.GRID / 2
@@ -354,9 +381,10 @@ _POWER = {
 }
 
 
-def _power_symbol(name: str) -> list:
+def _power_symbol(name: str, lib: Optional[str] = None) -> list:
     """The power symbol ``name`` of :data:`_POWER`, its Value the rail, shown
-    beyond the graphic, and each extra property beyond that, empty."""
+    beyond the graphic, and each extra property beyond that, empty. ``lib``
+    names a sheet's cached copy ``lib:name``."""
     side, outline, extra = _POWER[name]
     value_y = side * (c.GRID + 1.27)
     props = [c._prop("Reference", "#PWR", (0, -side * c.GRID), hide=True),
@@ -365,7 +393,7 @@ def _power_symbol(name: str) -> list:
              c._prop("Datasheet", "", hide=True)]
     props += [c._prop(field, "", (0, value_y + side * c.GRID * n), show_name=True)
               for n, field in enumerate(extra, 1)]
-    return ["symbol", c._q(name), ["power"],
+    return ["symbol", c._q(f"{lib}:{name}" if lib else name), ["power"],
             ["pin_names", ["offset", sx.num(0)]],
             ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
             *props,
@@ -407,7 +435,8 @@ def die_handout(folders, out_dir, ext_pad_um, name=None) -> dict:
     drawn: Dict[str, Tuple[str, str, list]] = {}
     for folder in folders:
         try:
-            cell, die, symbol = _read(Path(folder), out_dir)
+            read = _read(Path(folder), out_dir)
+            cell, die, symbol = read.cell, read.die, read.symbol()
         except _Refused as exc:
             refusals.append(c._refusal(exc.code, f"die folder {folder}: {exc}",
                                        folder=str(folder), **exc.where))

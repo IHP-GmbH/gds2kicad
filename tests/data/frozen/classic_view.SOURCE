@@ -1,0 +1,6 @@
+# chiplet-spec b8d20a4a8e269700f8bcb3d1adb2da730e181d0e description/tests/fixtures/classic_view
+3d151fb8b6585b71e78b1fc822de5d5781222d5828e89a3a065da773d4c8f843  dies/WIDE_RX/die-contract.json
+9d8b0b521c09586fa2d444c137048784df2552a19a1405f129cb49377c04ac09  dies/WIDE_RX/pins.json
+44241847c32c4e0191cfc126e053015d63ca817d7140650a4eebeaa7b9b277be  dies/WIDE_TX/die-contract.json
+0c95fc680ccbd37ebdc5cfbc30297d245caa9141150d02b0ee6edba53b5ba1e4  dies/WIDE_TX/pins.json
+e4ecf119dfbf3c0b4ffbd549b4e69de67015254af1f4ed89147cca123f730106  view.json
