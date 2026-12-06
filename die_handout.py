@@ -381,18 +381,28 @@ POWER = {
 }
 
 
+def power_places(name: str) -> Dict[str, Tuple[float, float]]:
+    """Where power symbol ``name`` of :data:`POWER` shows each field, from its
+    pin, library frame (y up): the reference hidden on the pin's side, the
+    value beyond the graphic, each extra property beyond that."""
+    side, _outline, extra = POWER[name]
+    value_y = side * (c.GRID + 1.27)
+    places = {"Reference": (0, -side * c.GRID), "Value": (0, value_y)}
+    places.update((field, (0, value_y + side * c.GRID * n)) for n, field in enumerate(extra, 1))
+    return places
+
+
 def power_symbol(name: str, lib: Optional[str] = None) -> list:
     """The power symbol ``name`` of :data:`POWER`, its Value the rail, shown
     beyond the graphic, and each extra property beyond that, empty. ``lib``
     names a sheet's cached copy ``lib:name``."""
     side, outline, extra = POWER[name]
-    value_y = side * (c.GRID + 1.27)
-    props = [c._prop("Reference", "#PWR", (0, -side * c.GRID), hide=True),
-             c._prop("Value", name, (0, value_y)),
+    at = power_places(name)
+    props = [c._prop("Reference", "#PWR", at["Reference"], hide=True),
+             c._prop("Value", name, at["Value"]),
              c._prop("Footprint", "", hide=True),
              c._prop("Datasheet", "", hide=True)]
-    props += [c._prop(field, "", (0, value_y + side * c.GRID * n), show_name=True)
-              for n, field in enumerate(extra, 1)]
+    props += [c._prop(field, "", at[field], show_name=True) for field in extra]
     return ["symbol", c._q(f"{lib}:{name}" if lib else name), ["power"],
             ["pin_names", ["offset", sx.num(0)]],
             ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],

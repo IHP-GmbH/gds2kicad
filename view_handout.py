@@ -342,14 +342,14 @@ class _Sheet:
         x, y = end[0] + sign * c.WIRE, end[1]
         self.power += 1
         ref = f"#PWR{self.power:02d}"
-        up = 1 if name == "SUPPLY" else -1          # the graphic's side, library frame
-        value_y = y - up * (c.GRID + 1.27)
-        props = [c._prop("Reference", ref, (x, y + up * c.GRID), hide=True),
-                 c._prop("Value", net, (x, value_y)),
+        # The library's field places, from y up to the sheet's y down.
+        at = {f: (x + dx, y - dy) for f, (dx, dy) in dh.power_places(name).items()}
+        props = [c._prop("Reference", ref, at["Reference"], hide=True),
+                 c._prop("Value", net, at["Value"]),
                  c._prop("Footprint", "", (x, y), hide=True),
                  c._prop("Datasheet", "", (x, y), hide=True)]
-        if name == "SUPPLY":
-            props.append(c._prop("Volts", volts or "", (x, value_y - c.GRID), show_name=True))
+        if "Volts" in at:
+            props.append(c._prop("Volts", volts or "", at["Volts"], show_name=True))
         self.items.append(c._wire(end, (x, y), *key))
         self.items.append(self._symbol(f"{c.SYSTEM_LIB}:{name}", (x, y), ("power", *key),
                                        props, ["1"], ref))
