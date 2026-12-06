@@ -72,17 +72,26 @@ _EXT = "#EXT"       # the column of external entries, placed as one carrier
 
 
 class _Malformed(Exception):
-    """The view cannot be drawn, for the reason given."""
+    """The view cannot be drawn, for the reason given; ``ending`` tells the
+    reader what to do, :data:`WHAT_TO_DO` unless the reason knows better."""
+
+    def __init__(self, reason, ending=None):
+        super().__init__(reason)
+        self.ending = ending
 
 
 #: The end of every malformed_view message: no person writes a view.
 WHAT_TO_DO = ("packaging-flow writes this file; if nobody edited it, packaging-flow and "
               "gds2kicad are from different releases.")
+#: The end of the one reason a die folder unlike its view gives.
+FOLDER_CHANGED = ("The die folder may have changed since packaging-flow wrote this view; "
+                  "have packaging-flow write the view again.")
 
 
 def _malformed_view(path, reason, **where) -> dict:
     return c._refusal("malformed_view",
-                      f"cannot read the view {path}: {reason}. {WHAT_TO_DO}", **where)
+                      f"cannot read the view {path}: {reason}. "
+                      f"{getattr(reason, 'ending', None) or WHAT_TO_DO}", **where)
 
 
 class ViewSymbol(NamedTuple):
@@ -142,7 +151,7 @@ def _symbol(row) -> ViewSymbol:
         if set(fields) != set(PAD_FIELDS) or symbol.pins != ("1",):
             raise _Malformed(f"external entry {ref} has fields {sorted(fields)} and pins "
                              f"{list(pins)}, not Edge and the one pin 1")
-        _drawing(symbol, c.EXT_PAD, "")
+        _drawing(symbol, c.EXT_PAD, "", entry=True)
     elif symbol.lib == c.HANDOUT_LIB:
         if set(fields) != set(DIE_FIELDS) or not fields["Die"]:
             raise _Malformed(f"die {ref} has fields {sorted(fields)}, not "
@@ -171,13 +180,18 @@ def _rails(rows) -> Dict[str, Tuple[str, Optional[str]]]:
     return rails
 
 
-def _drawing(symbol: ViewSymbol, value: str, footprint: str) -> None:
-    """Refuse a value or footprint the view states otherwise than the drawing."""
+def _drawing(symbol: ViewSymbol, value: str, footprint: str, entry: bool = False) -> None:
+    """Refuse a value or footprint the view states otherwise than the drawing:
+    a die's comes from its folder, an external entry's is fixed."""
     for key, drawn in (("value", value), ("footprint", footprint)):
-        if symbol.stated.get(key, drawn) != drawn:
-            raise _Malformed(f"symbol {symbol.ref} states {key} {symbol.stated[key]!r}, and "
-                             f"the die folder gives {drawn!r}; the {key} comes from the die "
-                             "folder, not from the view")
+        if symbol.stated.get(key, drawn) == drawn:
+            continue
+        stated = f"symbol {symbol.ref} states {key} {symbol.stated[key]!r}, and "
+        if entry:
+            raise _Malformed(stated + f"an external entry's {key} is always {drawn!r}; "
+                             "the view does not set it")
+        raise _Malformed(stated + f"the die folder gives {drawn!r}; the {key} comes from the "
+                         "die folder, not from the view")
 
 
 def _parse(doc) -> View:
@@ -287,7 +301,8 @@ def _dies(view: View, path) -> Tuple[Dict[str, dh.Drawn], List[dict]]:
         try:
             if d.cell != s.name or pins != set(s.pins):
                 raise _Malformed(f"die {s.ref} is {s.name} with pins {sorted(s.pins)}, and "
-                                 f"its folder {die} holds {d.cell} with {sorted(pins)}")
+                                 f"its folder {die} holds {d.cell} with {sorted(pins)}",
+                                 ending=FOLDER_CHANGED)
             _drawing(s, d.cell, d.footprint)
         except _Malformed as exc:
             refusals.append(_malformed_view(path, exc, component=s.ref))

@@ -416,6 +416,18 @@ def test_a_stated_value_or_footprint_unlike_the_drawing_is_refused(src, key, val
     assert f"the {key} comes from the die folder, not from the view." in message
 
 
+@pytest.mark.parametrize("key,value,drawn", [("value", "PAD", "EXT_PAD"),
+                                             ("footprint", "chiplet:X", "")])
+def test_an_external_entry_states_no_value_or_footprint_of_its_own(src, key, value, drawn):
+    view = copy.deepcopy(VIEW)
+    view["body"]["symbols"][2][key] = value
+    [(code, message)] = _malformed(src, view)
+    assert code == "malformed_view"
+    assert (f"symbol J1 states {key} {value!r}, and an external entry's {key} is always "
+            f"{drawn!r}; the view does not set it. packaging-flow writes this file") in message
+    assert "die folder" not in message
+
+
 def test_a_stated_value_like_the_drawing_is_taken(src):
     view = copy.deepcopy(VIEW)
     view["body"]["symbols"][0]["value"] = "TX"
@@ -429,6 +441,9 @@ def test_a_view_unlike_its_die_folder_is_refused(src):
     view["bare"].append(["U1", "EXTRA"])
     [(code, message)] = _malformed(src, view)
     assert code == "malformed_view" and "its folder dies/TX holds TX with" in message
+    assert message.endswith("The die folder may have changed since packaging-flow wrote this "
+                            "view; have packaging-flow write the view again.")
+    assert "different releases" not in message
 
 
 def test_a_die_outside_the_source_folder_is_refused(src):
