@@ -8,6 +8,7 @@ packaging-flow's own: a copy of chiplet-spec's classic view fixture, frozen in
 tests/data/frozen/classic_view and named file by file in classic_view.SOURCE.
 """
 
+import ast
 import copy
 import hashlib
 import json
@@ -483,3 +484,15 @@ def test_a_document_that_is_no_json_object_says_so(src):
     [(code, message)] = _malformed(src, [VIEW])
     assert (code, message) == ("malformed_view", f"cannot read the view {src / 'view.json'}: "
                                f"it is not a JSON object. {vh.WHAT_TO_DO}")
+
+
+def test_the_view_handout_uses_no_private_name_of_die_handout():
+    """What both handouts share is die_handout's public surface, not its insides."""
+    tree = ast.parse(Path(vh.__file__).read_text(encoding="utf-8"))
+    aliases = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import)
+               for a in n.names if a.name == "die_handout"}
+    used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Name) and n.value.id in aliases}
+    used |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+             and n.module == "die_handout" for a in n.names}
+    assert aliases and not sorted(u for u in used if u.startswith("_"))

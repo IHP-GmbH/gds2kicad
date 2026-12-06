@@ -290,11 +290,11 @@ def _dies(view: View, path) -> Tuple[Dict[str, dh.Drawn], List[dict]]:
                 folder=die, component=s.ref))
             continue
         try:
-            why = dh._path_rule(die)
+            why = dh.path_rule(die)
             if why:
-                raise dh._Refused("die_folder", f"its path {die!r} cannot be a Die field: {why}")
+                raise dh.Refused("die_folder", f"its path {die!r} cannot be a Die field: {why}")
             d = dh.draw(Path(die), die)
-        except dh._Refused as exc:
+        except dh.Refused as exc:
             refusals.append(c._refusal(exc.code, f"die folder {die}: {exc}", folder=die,
                                        component=s.ref, **exc.where))
             continue
@@ -417,7 +417,7 @@ class _Sheet:
         cells = sorted({d.cell: d for d in drawn.values()}.items())
         used = {_CLASSES[cls] for cls, _v in view.rails.values()}
         lib_symbols = [*(d.symbol(lib=c.HANDOUT_LIB) for _cell, d in cells),
-                       *(dh._power_symbol(n, lib=c.SYSTEM_LIB) for n in dh._POWER if n in used),
+                       *(dh.power_symbol(n, lib=c.SYSTEM_LIB) for n in dh.POWER if n in used),
                        *([c.ext_pad_symbol("", name=f"{c.SYSTEM_LIB}:{c.EXT_PAD}")]
                          if view.pads else [])]
         title = emit.title_block(self.name, (sheet_stamp.COMMENT, view.stamp))
@@ -432,15 +432,7 @@ def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
     ``SchematicRefused`` listing every refusal, with nothing written."""
     out_dir = Path(out_dir)
     refusals: List[dict] = []
-    if name is None:
-        try:
-            name = out_dir.resolve().name
-        except (OSError, ValueError) as exc:
-            raise c.SchematicRefused(refusals + [c._refusal(
-                "handout_dir", f"cannot read the directory {out_dir}: {exc}")])
-    if not c._is_ident(name):
-        refusals.append(c._refusal("unmappable_name", f"project name {name!r} is not a "
-                                   f"{c.IDENT_RULE}", field="project", value=name))
+    name = dh.handout_name(out_dir, name, refusals)
     try:
         view = load_view(view_path)
     except _Malformed as exc:
@@ -454,14 +446,9 @@ def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
         if not refusals:
             sheet = _Sheet(view, drawn, name)
             text = sx.dumps(sheet.node()) + "\n"
-            system = [*(dh._power_symbol(n) for n in dh._POWER), c.ext_pad_symbol("")]
-            files = {dh.SYSTEM_LIB_FILE: c.symbol_library(system),
-                     c.HANDOUT_LIB_FILE: c.symbol_library(
-                         [d.symbol() for _cell, d in sorted(
-                             {d.cell: d for d in drawn.values()}.items())]),
-                     c.LIB_TABLE: c._table_text(*dh._LIBS),
-                     **c.project_files(name, sheet.sheet, text)}
-    return c.write_handout(out_dir, files, refusals, dh._LIBS)
+            dies = [d.symbol() for _cell, d in sorted({d.cell: d for d in drawn.values()}.items())]
+            files = dh.handout_files(dies, "", c.project_files(name, sheet.sheet, text))
+    return c.write_handout(out_dir, files, refusals, dh.LIBS)
 
 
 def command(ap, args) -> int:
@@ -481,7 +468,7 @@ def command(ap, args) -> int:
     try:
         files = view_handout(args.view, args.handout, name=args.name)
     except c.SchematicRefused as exc:
-        return dh._print_refusals(exc.refusals)
+        return dh.print_refusals(exc.refusals)
     for fname in files:
         print(os.path.join(args.handout, fname))
     return c.EXIT_WRITTEN
