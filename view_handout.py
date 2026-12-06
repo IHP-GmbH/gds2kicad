@@ -57,6 +57,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import chiplet_to_kicad_sch as c
 import die_handout as dh
 import sexpr_io as sx
+import sheet_emit as emit
 import sheet_stamp
 from _vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 
@@ -289,11 +290,11 @@ def _dies(view: View, path) -> Tuple[Dict[str, dh.Drawn], List[dict]]:
                 folder=die, component=s.ref))
             continue
         try:
-            why = dh._path_rule(die)
+            why = dh.path_rule(die)
             if why:
-                raise dh._Refused("die_folder", f"its path {die!r} cannot be a Die field: {why}")
+                raise dh.Refused("die_folder", f"its path {die!r} cannot be a Die field: {why}")
             d = dh.draw(Path(die), die)
-        except dh._Refused as exc:
+        except dh.Refused as exc:
             refusals.append(c._refusal(exc.code, f"die folder {die}: {exc}", folder=die,
                                        component=s.ref, **exc.where))
             continue
@@ -329,17 +330,9 @@ class _Sheet:
         self.power = 0
 
     def _symbol(self, lib_id, at, key, props, pins, ref) -> list:
-        x, y = at
-        return ["symbol", ["lib_id", c._q(lib_id)],
-                ["at", sx.num(x), sx.num(y), "0"], ["unit", "1"],
-                ["exclude_from_sim", "no"], ["in_bom", "yes"],
-                ["on_board", "yes"], ["dnp", "no"],
-                ["uuid", c._q(c.uid("symbol", *key))],
-                *props,
-                *(["pin", c._q(p), ["uuid", c._q(c.uid("pin", *key, p))]] for p in pins),
-                ["instances", ["project", c._q(self.name),
-                               ["path", c._q(f"/{self.sheet}"),
-                                ["reference", c._q(ref)], ["unit", "1"]]]]]
+        return emit.placed(lib_id, at, c.uid("symbol", *key), props,
+                           [(p, c.uid("pin", *key, p)) for p in pins],
+                           project=self.name, sheet_uuid=self.sheet, ref=ref)
 
     def _rail(self, end, side, net, *key) -> None:
         """A wire out from ``end`` to the rail's power symbol."""
@@ -349,14 +342,14 @@ class _Sheet:
         x, y = end[0] + sign * c.WIRE, end[1]
         self.power += 1
         ref = f"#PWR{self.power:02d}"
-        up = 1 if name == "SUPPLY" else -1          # the graphic's side, library frame
-        value_y = y - up * (c.GRID + 1.27)
-        props = [c._prop("Reference", ref, (x, y + up * c.GRID), hide=True),
-                 c._prop("Value", net, (x, value_y)),
+        # The library's field places, from y up to the sheet's y down.
+        at = {f: (x + dx, y - dy) for f, (dx, dy) in dh.power_places(name).items()}
+        props = [c._prop("Reference", ref, at["Reference"], hide=True),
+                 c._prop("Value", net, at["Value"]),
                  c._prop("Footprint", "", (x, y), hide=True),
                  c._prop("Datasheet", "", (x, y), hide=True)]
-        if name == "SUPPLY":
-            props.append(c._prop("Volts", volts or "", (x, value_y - c.GRID), show_name=True))
+        props += [c._prop(f, {"Volts": volts or ""}.get(f, ""), at[f], show_name=True)
+                  for f in dh.POWER[name][2]]
         self.items.append(c._wire(end, (x, y), *key))
         self.items.append(self._symbol(f"{c.SYSTEM_LIB}:{name}", (x, y), ("power", *key),
                                        props, ["1"], ref))
@@ -423,24 +416,13 @@ class _Sheet:
 
         cells = sorted({d.cell: d for d in drawn.values()}.items())
         used = {_CLASSES[cls] for cls, _v in view.rails.values()}
-        lib_symbols = ["lib_symbols",
-                       *(d.symbol(lib=c.HANDOUT_LIB) for _cell, d in cells),
-                       *(dh._power_symbol(n, lib=c.SYSTEM_LIB) for n in dh._POWER if n in used),
+        lib_symbols = [*(d.symbol(lib=c.HANDOUT_LIB) for _cell, d in cells),
+                       *(dh.power_symbol(n, lib=c.SYSTEM_LIB) for n in dh.POWER if n in used),
                        *([c.ext_pad_symbol("", name=f"{c.SYSTEM_LIB}:{c.EXT_PAD}")]
                          if view.pads else [])]
-        title = ["title_block", ["title", c._q(self.name)],
-                 ["comment", sheet_stamp.COMMENT, c._q(view.stamp)]]
-        return ["kicad_sch",
-                ["version", c.SCH_VERSION],
-                ["generator", c._q(c.GENERATOR)],
-                ["generator_version", c._q(c.GENERATOR_VERSION)],
-                ["uuid", c._q(self.sheet)],
-                c._paper(page_w, page_h),
-                title,
-                lib_symbols,
-                *self.items,
-                ["sheet_instances", ["path", c._q("/"), ["page", c._q("1")]]],
-                ["embedded_fonts", "no"]]
+        title = emit.title_block(self.name, (sheet_stamp.COMMENT, view.stamp))
+        return emit.sheet(self.sheet, emit.paper(page_w, page_h), title, lib_symbols,
+                          self.items)
 
 
 def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
@@ -450,15 +432,7 @@ def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
     ``SchematicRefused`` listing every refusal, with nothing written."""
     out_dir = Path(out_dir)
     refusals: List[dict] = []
-    if name is None:
-        try:
-            name = out_dir.resolve().name
-        except (OSError, ValueError) as exc:
-            raise c.SchematicRefused(refusals + [c._refusal(
-                "handout_dir", f"cannot read the directory {out_dir}: {exc}")])
-    if not c._is_ident(name):
-        refusals.append(c._refusal("unmappable_name", f"project name {name!r} is not a "
-                                   f"{c.IDENT_RULE}", field="project", value=name))
+    name = dh.handout_name(out_dir, name, refusals)
     try:
         view = load_view(view_path)
     except _Malformed as exc:
@@ -472,14 +446,9 @@ def view_handout(view_path, out_dir, name: Optional[str] = None) -> dict:
         if not refusals:
             sheet = _Sheet(view, drawn, name)
             text = sx.dumps(sheet.node()) + "\n"
-            system = [*(dh._power_symbol(n) for n in dh._POWER), c.ext_pad_symbol("")]
-            files = {dh.SYSTEM_LIB_FILE: c.symbol_library(system),
-                     c.HANDOUT_LIB_FILE: c.symbol_library(
-                         [d.symbol() for _cell, d in sorted(
-                             {d.cell: d for d in drawn.values()}.items())]),
-                     c.LIB_TABLE: c._table_text(*dh._LIBS),
-                     **c.project_files(name, sheet.sheet, text)}
-    return c.write_handout(out_dir, files, refusals, dh._LIBS)
+            dies = [d.symbol() for _cell, d in sorted({d.cell: d for d in drawn.values()}.items())]
+            files = dh.handout_files(dies, "", c.project_files(name, sheet.sheet, text))
+    return c.write_handout(out_dir, files, refusals, dh.LIBS)
 
 
 def command(ap, args) -> int:
@@ -499,7 +468,7 @@ def command(ap, args) -> int:
     try:
         files = view_handout(args.view, args.handout, name=args.name)
     except c.SchematicRefused as exc:
-        return dh._print_refusals(exc.refusals)
+        return dh.print_refusals(exc.refusals)
     for fname in files:
         print(os.path.join(args.handout, fname))
     return c.EXIT_WRITTEN

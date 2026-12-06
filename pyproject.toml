@@ -31,7 +31,7 @@ py-modules = [
     "kicad_sch_netlist", "kicad_sch_to_connectivity", "kicad_sch_to_cosim_setup",
     "kicad_sym_writer", "lyp_parser", "pad_review",
     "pin_extractor", "pin_list", "preview_widgets", "sexpr", "sexpr_io", "sheet_check",
-    "sheet_stamp",
+    "sheet_emit", "sheet_stamp",
     "symbol_layout", "theme", "unified_gui", "view_handout",
 ]
 # The vendored reader is a package, not a flat module. Named here so a clone

@@ -124,8 +124,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import sexpr_io as sx
+import sheet_emit as emit
 from _paths import atomic_write
-from sexpr import sanitize_sexpr_token
+from sheet_emit import GENERATOR, LIB_TABLE, q as _q, symbol_library
 from _vendor.chiplet_format_io import ChipletFormatError
 from _vendor.chiplet_format_io.footprint_ids import (
     FootprintIdError, die_footprint, ext_pad_footprint)
@@ -133,15 +134,6 @@ from _vendor.chiplet_format_io.pins import KICAD_PIN_TYPES, PIN_ROLES, kicad_typ
 from _vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 
 NS = uuid.UUID("5e0c9a41-7b2d-5f3e-8a61-c4d2b9e07f13")   # fixed: stable output
-GENERATOR = "chiplet_to_kicad_sch"
-
-# KiCad 9.0 schematic format. Newer KiCad (the 9.99 fork in the tools image)
-# reads it; a 9.0 install could not open a 9.99-versioned file. The one
-# exception is a handout die with tied rails: its symbol states
-# duplicate_pin_numbers_are_jumpers, which 9.0 cannot parse, so that library
-# and any sheet caching the symbol open only in the tools image's KiCad.
-SCH_VERSION = "20250114"
-GENERATOR_VERSION = "9.0"
 
 REPORT_FORMAT = "gds2kicad.system-schematic"
 # Quoted "MAJOR.MINOR", the version policy of the .chiplet format family.
@@ -161,8 +153,6 @@ EXT_PAD = "EXT_PAD"
 # The handout: a symbol library the student places dies from on a blank sheet.
 HANDOUT_LIB = "chiplet_dies"
 HANDOUT_LIB_FILE = f"{HANDOUT_LIB}.kicad_sym"
-LIB_TABLE = "sym-lib-table"
-SYM_LIB_VERSION = "20241209"
 PRO_VERSION = 3
 
 EXIT_WRITTEN = 0
@@ -206,17 +196,11 @@ LABEL_ROOM = 4             # glyphs beyond the port name kept free for a label
 POWER_TYPES = ("power_in", "power_out")
 FONT_SIZE = 1.27           # every text of the sheet
 _FONT = ["effects", ["font", ["size", sx.num(FONT_SIZE), sx.num(FONT_SIZE)]]]
-_PAPERS = (("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420),
-           ("A1", 841, 594), ("A0", 1189, 841))
 
 
 def uid(*parts) -> str:
     """A uuid that depends only on what it names, so reruns are byte-stable."""
     return str(uuid.uuid5(NS, "|".join(str(p) for p in parts)))
-
-
-def _q(value) -> sx.Quoted:
-    return sx.Quoted(sanitize_sexpr_token(value))
 
 
 def _up(value: float, step: float = GRID) -> float:
@@ -904,13 +888,6 @@ def _place(dies: List[Die], shapes: Dict[str, _Shape], rows=None):
     return origins, page_w, page_h
 
 
-def _paper(width: float, height: float) -> list:
-    for name, w, h in _PAPERS:
-        if width <= w and height <= h:
-            return ["paper", _q(name)]
-    return ["paper", _q("User"), sx.num(_up(width, 10)), sx.num(_up(height, 10))]
-
-
 # --------------------------------------------------------------- schematic
 
 def _symbol_names(dies: List[Die], shapes: Dict[str, _Shape]) -> Dict[str, str]:
@@ -1175,7 +1152,7 @@ def schematic_node(system: System, base_sha256: str, project: str,
             sheet, project, page_h - TITLE_BLOCK_H - MARGIN + GAP)
         page_w = max(page_w, band_w)
 
-    lib_symbols, emitted = ["lib_symbols"], set()
+    lib_symbols, emitted = [], set()
     for d in row:
         if sym_names[d.id] not in emitted:
             emitted.add(sym_names[d.id])
@@ -1188,54 +1165,35 @@ def schematic_node(system: System, base_sha256: str, project: str,
                                           name=f"{SYSTEM_LIB}:{EXT_PAD}"))
     lib_symbols += band_libs
 
-    title = ["title_block", ["title", _q(system.name)],
-             ["comment", "1", _q(BASE_DIGEST_PREFIX + base_sha256)],
-             ["comment", "2", _q(f"generated from {source_name}; nets are global "
-                                 f"labels, read back by the flow's edit")]]
-    node = ["kicad_sch",
-            ["version", SCH_VERSION],
-            ["generator", _q(GENERATOR)],
-            ["generator_version", _q(GENERATOR_VERSION)],
-            ["uuid", _q(sheet)],
-            _paper(page_w, page_h),
-            title,
-            lib_symbols]
-
+    title = emit.title_block(
+        system.name, ("1", BASE_DIGEST_PREFIX + base_sha256),
+        ("2", f"generated from {source_name}; nets are global labels, read back by "
+              f"the flow's edit"))
+    items = []
     for d in row:
         ox, oy = origins[d.id]
         ref_at, value_at = field_places((ox, oy))
-        inst = ["symbol", ["lib_id", _q(f"{LIB}:{sym_names[d.id]}")],
-                ["at", sx.num(ox), sx.num(oy), "0"],
-                ["unit", "1"],
-                ["exclude_from_sim", "no"], ["in_bom", "yes"],
-                ["on_board", "yes"], ["dnp", "no"],
-                ["uuid", _q(uid("symbol", d.id))],
-                _prop("Reference", d.id, ref_at),
-                _prop("Value", d.top_cell, value_at),
-                _prop("Footprint", d.footprint, (ox, oy), hide=True),
-                _prop("Datasheet", "", (ox, oy), hide=True),
-                _prop("Description", f"chiplet {d.kind}", (ox, oy), hide=True),
-                _prop(IDENTITY_PROPERTY, d.id, (ox, oy), hide=True)]
-        for t in d.terminals:
-            inst.append(["pin", _q(t.name), ["uuid", _q(uid("pin", d.id, t.name))]])
-        inst.append(["instances", ["project", _q(project),
-                                   ["path", _q(f"/{sheet}"),
-                                    ["reference", _q(d.id)], ["unit", "1"]]]])
-        node.append(inst)
-
+        props = [_prop("Reference", d.id, ref_at),
+                 _prop("Value", d.top_cell, value_at),
+                 _prop("Footprint", d.footprint, (ox, oy), hide=True),
+                 _prop("Datasheet", "", (ox, oy), hide=True),
+                 _prop("Description", f"chiplet {d.kind}", (ox, oy), hide=True),
+                 _prop(IDENTITY_PROPERTY, d.id, (ox, oy), hide=True)]
+        items.append(emit.placed(f"{LIB}:{sym_names[d.id]}", (ox, oy), uid("symbol", d.id),
+                                 props, [(t.name, uid("pin", d.id, t.name))
+                                         for t in d.terminals],
+                                 project=project, sheet_uuid=sheet, ref=d.id))
         for p in lay.die_pins(d):
-            node += _hookup(*p.end, p.side, p.net, d.id, p.terminal.name,
-                            flag=p.hookup != BARE)
+            items += _hookup(*p.end, p.side, p.net, d.id, p.terminal.name,
+                             flag=p.hookup != BARE)
 
     for p in pads:
         t = p.terminal
-        node.append(_pad_instance(p.carrier.id, t.name, t.footprint, p.at, sheet, project))
-        node += _hookup(*p.end, "left", p.net, p.carrier.id, t.name)
+        items.append(_pad_instance(p.carrier.id, t.name, t.footprint, p.at, sheet, project))
+        items += _hookup(*p.end, "left", p.net, p.carrier.id, t.name)
 
-    node += band_items
-    node.append(["sheet_instances", ["path", _q("/"), ["page", _q("1")]]])
-    node.append(["embedded_fonts", "no"])
-    return node
+    return emit.sheet(sheet, emit.paper(page_w, page_h), title, lib_symbols,
+                      items + band_items)
 
 
 def _pad_instance(cid: str, pad: str, footprint: str, at: Tuple[float, float],
@@ -1245,23 +1203,16 @@ def _pad_instance(cid: str, pad: str, footprint: str, at: Tuple[float, float],
     with, and the uuids the carrier's pin had."""
     x, y = at
     ref_at, value_at = field_places(at, PAD_HALF)
-    return ["symbol", ["lib_id", _q(f"{SYSTEM_LIB}:{EXT_PAD}")],
-            ["at", sx.num(x), sx.num(y), "0"],
-            ["unit", "1"],
-            ["exclude_from_sim", "no"], ["in_bom", "yes"],
-            ["on_board", "yes"], ["dnp", "no"],
-            ["uuid", _q(uid("symbol", cid, pad))],
-            _prop("Reference", pad, ref_at),
-            _prop("Value", EXT_PAD, value_at, hide=True),
-            _prop("Footprint", footprint, (x, y), hide=True),
-            _prop("Datasheet", "", (x, y), hide=True),
-            _prop("Edge", "", (x, y + PAD_HALF + 3.81), hide=True),
-            _prop(IDENTITY_PROPERTY, cid, (x, y), hide=True),
-            _prop(PAD_ID_PROPERTY, pad, (x, y), hide=True),
-            ["pin", _q("1"), ["uuid", _q(uid("pin", cid, pad))]],
-            ["instances", ["project", _q(project),
-                           ["path", _q(f"/{sheet}"),
-                            ["reference", _q(pad)], ["unit", "1"]]]]]
+    props = [_prop("Reference", pad, ref_at),
+             _prop("Value", EXT_PAD, value_at, hide=True),
+             _prop("Footprint", footprint, (x, y), hide=True),
+             _prop("Datasheet", "", (x, y), hide=True),
+             _prop("Edge", "", (x, y + PAD_HALF + 3.81), hide=True),
+             _prop(IDENTITY_PROPERTY, cid, (x, y), hide=True),
+             _prop(PAD_ID_PROPERTY, pad, (x, y), hide=True)]
+    return emit.placed(f"{SYSTEM_LIB}:{EXT_PAD}", at, uid("symbol", cid, pad), props,
+                       [("1", uid("pin", cid, pad))], project=project, sheet_uuid=sheet,
+                       ref=pad)
 
 
 def _load_pin_lists(pins: Dict[str, str]) -> Tuple[List[dict], Dict[str, Optional[list]]]:
@@ -1459,42 +1410,18 @@ def handout_symbols(system: System, chiplet: dict) -> Tuple[List[list], List[dic
     return symbols, refusals
 
 
-def _table_text(*libs: Tuple[str, str, str]) -> str:
-    """A ``sym-lib-table`` naming each ``(lib, file, descr)`` by ``${KIPRJMOD}``."""
-    return sx.dumps(["sym_lib_table", ["version", "7"],
-                     *(["lib", ["name", _q(lib)], ["type", _q("KiCad")],
-                        ["uri", _q(f"${{KIPRJMOD}}/{lib_file}")], ["options", _q("")],
-                        ["descr", _q(descr)]] for lib, lib_file, descr in libs)]) + "\n"
-
-
 _HANDOUT_ROW = (HANDOUT_LIB, HANDOUT_LIB_FILE, "chiplet die symbols")
 
 
 def _handout_table() -> str:
-    return _table_text(_HANDOUT_ROW)
-
-
-def symbol_library(symbols: List[list]) -> str:
-    """A ``.kicad_sym`` library holding ``symbols``."""
-    return sx.dumps(["kicad_symbol_lib", ["version", SYM_LIB_VERSION],
-                     ["generator", _q(GENERATOR)],
-                     ["generator_version", _q(GENERATOR_VERSION)], *symbols]) + "\n"
+    return emit.lib_table(_HANDOUT_ROW)
 
 
 def blank_project(title: str, name: str) -> Dict[str, str]:
     """File name -> text: a project and its empty sheet, both named ``name``."""
     sheet = uid("handout", name)
-    blank = sx.dumps(["kicad_sch",
-                      ["version", SCH_VERSION],
-                      ["generator", _q(GENERATOR)],
-                      ["generator_version", _q(GENERATOR_VERSION)],
-                      ["uuid", _q(sheet)],
-                      ["paper", _q("A3")],
-                      ["title_block", ["title", _q(title)]],
-                      ["lib_symbols"],
-                      ["sheet_instances", ["path", _q("/"), ["page", _q("1")]]],
-                      ["embedded_fonts", "no"]]) + "\n"
-    return project_files(name, sheet, blank)
+    blank = emit.sheet(sheet, ["paper", _q("A3")], emit.title_block(title), [], [])
+    return project_files(name, sheet, sx.dumps(blank) + "\n")
 
 
 def project_files(name: str, sheet: str, text: str) -> Dict[str, str]:
@@ -1538,7 +1465,7 @@ def write_handout(out_dir, files: Dict[str, str], refusals: List[dict],
         raise SchematicRefused(refusals + [_refusal(
             "handout_dir", f"{out_dir} is there and is not a directory")])
     refusals = list(refusals)
-    if _differs(out_dir / LIB_TABLE, _table_text(*libs)):
+    if _differs(out_dir / LIB_TABLE, emit.lib_table(*libs)):
         named = " and ".join(f"{lib} (uri ${{KIPRJMOD}}/{lib_file})"
                              for lib, lib_file, _descr in libs)
         refusals.append(_refusal(
