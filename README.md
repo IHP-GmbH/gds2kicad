@@ -31,4 +31,5 @@ https://ihp-open-adk-docs.readthedocs.io/en/latest/install/00_release.html
 ## License
 
 GPL-3.0-or-later. See `LICENSE`. The vendored copy in `_vendor/chiplet_format_io`
-is Apache-2.0 (`LICENSES/Apache-2.0.txt`).
+and the test data copied from chiplet-spec in `tests/data/frozen/classic_view` are
+Apache-2.0 (`LICENSES/Apache-2.0.txt`).

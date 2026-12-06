@@ -3,11 +3,15 @@
 
 Hermetic: the view and its die folders are written into tmp_path for the
 test, and the working directory is the folder a source file would sit in. The
-drawn sheet is read back with the classic reader's native read.
+drawn sheet is read back with the classic reader's native read. One view is
+packaging-flow's own: a copy of chiplet-spec's classic view fixture, frozen in
+tests/data/frozen/classic_view and named file by file in classic_view.SOURCE.
 """
 
 import copy
+import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -24,6 +28,7 @@ import view_handout as vh  # noqa: E402
 from test_schematic_handout_dies import _folder  # noqa: E402
 
 STAMP = "sheet-digest/1:" + "0123456789abcdef" * 4
+FROZEN = Path(__file__).resolve().parent / "data" / "frozen" / "classic_view"
 
 # A two-lane port D, a supply and a ground, an open EN, an external OUT and
 # a spare pin the file states nowhere.
@@ -140,6 +145,33 @@ def test_the_drawing_reads_back_as_the_view(src):
     form = _read(_draw(src))
     assert form["refusals"] == []
     assert _drawn(form) == _expected(VIEW)
+
+
+def _source_sums():
+    lines = FROZEN.with_name("classic_view.SOURCE").read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("# chiplet-spec ")
+    return {name: digest for digest, name in (line.split("  ", 1) for line in lines[1:])}
+
+
+def test_the_frozen_copy_is_what_its_source_file_names():
+    held = {p.relative_to(FROZEN).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in FROZEN.rglob("*") if p.is_file()}
+    assert held == _source_sums()
+
+
+def test_the_frozen_view_reads_back(tmp_path, monkeypatch):
+    src = tmp_path / "source"
+    shutil.copytree(FROZEN, src)
+    monkeypatch.chdir(src)
+    view = json.loads((src / "view.json").read_text(encoding="utf-8"))
+    form = _read(_draw(src, view))
+    assert form["refusals"] == []
+    assert _drawn(form, view) == _expected(view)
+    alone = {tuple(n["endpoints"][0]) for n in form["nets"]
+             if n["auto_named"] and len(n["endpoints"]) == 1}
+    assert view["bare"] and all(tuple(p) in alone and p not in form["open"]
+                                for p in view["bare"])
+    assert form["front_end"]["sheet_digest"] == view["stamp"]
 
 
 def _as_written(view):
