@@ -309,6 +309,14 @@ def test_a_bad_stamp_is_a_malformed_view_and_nothing_written(src, stamp):
                        "packaging-flow and gds2kicad are from different releases.")
 
 
+@pytest.mark.parametrize("cls", [["power"], {"power": 1}, 0])
+def test_a_rail_class_that_is_no_text_is_a_malformed_view(src, cls):
+    view = copy.deepcopy(VIEW)
+    view["body"]["rails"][0]["class"] = cls
+    [(code, message)] = _malformed(src, view)
+    assert code == "malformed_view" and "class power or ground" in message
+
+
 def test_a_view_without_a_stamp_is_refused(src):
     view = {k: v for k, v in VIEW.items() if k != "stamp"}
     [(code, message)] = _malformed(src, view)

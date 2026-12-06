@@ -160,7 +160,7 @@ def _rails(rows) -> Dict[str, Tuple[str, Optional[str]]]:
     for row in rows:
         name = row.get("name") if isinstance(row, dict) else None
         cls, volts = (row.get("class"), row.get("volts")) if isinstance(row, dict) else (0, 0)
-        if not isinstance(name, str) or cls not in _CLASSES \
+        if not isinstance(name, str) or not isinstance(cls, str) or cls not in _CLASSES \
                 or not (volts is None or isinstance(volts, str)) \
                 or (cls == "ground" and volts is not None):
             raise _Malformed(f"rail {row!r} is not {{name, class power or ground, volts "
