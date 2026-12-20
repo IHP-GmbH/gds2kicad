@@ -288,6 +288,16 @@ def load_chiplet(path) -> Tuple[dict, str]:
     if not isinstance(doc, dict):
         raise SchematicRefused([_refusal(
             "malformed_chiplet", f"{path} does not hold a .chiplet mapping")])
+    if "system" in doc:
+        # A source names no components and no nets: read as an assembly it would
+        # draw an empty sheet and drop its dies, rails and carrier entries.
+        raise SchematicRefused([_refusal(
+            "source_not_assembly",
+            f"{path} is a source .chiplet (it has a top-level 'system' block), not an "
+            f"assembly; gds_to_kicad draws an assembly's components and nets, so it "
+            f"would leave the source's dies, rails and carrier entries out. Elaborate "
+            f"it first (packaging-flow run {path}), then pass the design.chiplet that "
+            f"run writes.")])
     return doc, digest
 
 
