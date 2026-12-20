@@ -1086,6 +1086,48 @@ def test_the_docstring_says_where_a_die_pin_type_comes_from():
     assert "the same (component, terminal) pairs. " + said in doc
 
 
+# ---------------------------------------------------------- a source is not an assembly
+
+# A source as packaging-flow's sheet import leaves it, with one carrier device
+# entry (format 1.6). Read as an assembly it has no components and no nets, so
+# its dies, rails and entries would all be left out of a sheet that looks drawn.
+SOURCE = {
+    "format_version": "1.6",
+    "requires_reader": "1.6",
+    "_metadata": {"finalize_required": True, "finalizer": "packaging-flow run"},
+    "assembly": {"name": "two_die_source", "units": "um"},
+    "system": {
+        "carrier": {"technology": "intm4tm2", "top_cell": "CF_CARRIER"},
+        "dies": [{"id": "U1", "die": "dies/CF_DRIVER", "at": [0, 0], "method": "cupillar_opt1"},
+                 {"id": "U2", "die": "dies/CF_ECHO", "at": [1000, 1000], "method": "cupillar_opt1"}],
+        "rails": [{"name": "GND", "class": "ground", "ports": ["U1.VSS", "U2.VSS"]}],
+        "macros": [{"id": "C1", "device": "cap_cmim", "at": [500, 500]}],
+    },
+}
+SOURCE_REFUSED = (
+    "{path} is a source .chiplet (it has a top-level 'system' block), not an assembly; "
+    "gds_to_kicad draws an assembly's components and nets, so it would leave the "
+    "source's dies, rails and carrier entries out. Elaborate it first (packaging-flow "
+    "run {path}), then pass the design.chiplet that run writes.")
+
+
+def test_a_source_is_refused_with_nothing_written(tmp_path):
+    code, out, report = _cli(tmp_path, chiplet=SOURCE, pins={})
+    assert code == g.EXIT_REFUSED and report["word"] == "refused"
+    assert report["schematic"] is None and not out.exists()
+    assert report["refusals"] == [{
+        "code": "source_not_assembly",
+        "message": SOURCE_REFUSED.format(path=tmp_path / "design.chiplet")}]
+
+
+def test_a_source_gets_no_handout(tmp_path):
+    cpath, _pins = _inputs(tmp_path, chiplet=SOURCE, pins={})
+    with pytest.raises(g.SchematicRefused) as refused:
+        g.handout(cpath, {}, tmp_path / "handout")
+    assert [r["code"] for r in refused.value.refusals] == ["source_not_assembly"]
+    assert not (tmp_path / "handout").exists()
+
+
 # ---------------------------------------------------------- KiCad itself
 
 @pytest.mark.kicad_cli
