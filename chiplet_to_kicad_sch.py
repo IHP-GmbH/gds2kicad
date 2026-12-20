@@ -600,8 +600,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
             continue
         dies.append(Die(cid, cell, terminals, footprint=footprint))
     if entries:
-        # Not drawn yet: skipped like a pad-less carrier, the sheet would look
-        # complete without them.
+        # Refused, not skipped: left out like a pad-less carrier, the sheet would
+        # look complete without them.
         refusals.append(_refusal(
             "carrier_entries_not_handled",
             f"gds_to_kicad: this file has carrier entries ({', '.join(entries)}), which "
