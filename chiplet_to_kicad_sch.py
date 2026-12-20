@@ -145,6 +145,8 @@ PAD_ID_PROPERTY = "IO_PAD_ID"
 # is no component: connectivity reads leave it and its pins out.
 SETUP_MARKER = "chiplet_cosim_setup"
 BASE_DIGEST_PREFIX = "chiplet sha256 "
+# A carrier device component (format 1.6): refused by name until it is drawn.
+CARRIER_ENTRY = "carrier_macro"
 LIB = "chiplet"
 # The system symbols designer sheets draw with; the draft sheet draws a carrier's
 # pads with their EXT_PAD too.
@@ -515,6 +517,7 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
     dies: List[Die] = []
     refused_terms: Dict[str, set] = {}
     carriers: Dict[str, Optional[list]] = {}    # id -> pin list, None if refused
+    entries: List[str] = []                      # carrier device components, in file order
     for comp in components:
         cid = comp.get("id") if isinstance(comp, dict) else None
         if not isinstance(cid, str) or not cid:
@@ -527,6 +530,9 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                 component=cid))
             continue
         kinds[cid] = str(comp.get("type", ""))
+        if kinds[cid] == CARRIER_ENTRY:
+            entries.append(cid)
+            continue
         if kinds[cid] != "die":
             io_pads = comp.get("io_pads")
             if io_pads is None or io_pads == []:
@@ -593,6 +599,14 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                 value=cell))
             continue
         dies.append(Die(cid, cell, terminals, footprint=footprint))
+    if entries:
+        # Refused, not skipped: left out like a pad-less carrier, the sheet would
+        # look complete without them.
+        refusals.append(_refusal(
+            "carrier_entries_not_handled",
+            f"gds_to_kicad: this file has carrier entries ({', '.join(entries)}), which "
+            f"gds_to_kicad does not handle yet; it refuses the file rather than leave "
+            f"them out"))
 
     for inst in sorted(pin_lists):
         if kinds.get(inst) != "die":
@@ -656,6 +670,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                     f"component of the .chiplet", net=name, component=comp,
                     terminal=pin))
                 continue
+            if kinds[comp] == CARRIER_ENTRY:
+                continue    # refused above, with every other entry
             if kinds[comp] != "die" and comp not in carriers:
                 refusals.append(_refusal(
                     "non_die_endpoint",

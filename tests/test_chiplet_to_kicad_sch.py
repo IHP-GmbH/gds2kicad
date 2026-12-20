@@ -1128,6 +1128,46 @@ def test_a_source_gets_no_handout(tmp_path):
     assert not (tmp_path / "handout").exists()
 
 
+# ---------------------------------------------------------- carrier device entries
+
+# A carrier device (a carrier_macro component) is not drawn yet. Left on no net
+# it would be skipped like a pad-less carrier, so the sheet would look complete
+# without it; on a net it would read as a stray non-die endpoint.
+ENTRIES_REFUSED = {
+    "code": "carrier_entries_not_handled",
+    "message": "gds_to_kicad: this file has carrier entries (C1, C2), which gds_to_kicad "
+               "does not handle yet; it refuses the file rather than leave them out"}
+
+
+def _with_entries(on_net):
+    def mutate(c, p):
+        c["components"] += [{"id": "C1", "type": "carrier_macro", "device": "cap_cmim"},
+                            {"id": "C2", "type": "carrier_macro", "device": "cap_cmim"}]
+        if on_net:
+            c["netlist"]["nets"][2]["connections"].append(
+                {"component": "C1", "pin": "PLUS", "layer": "TopMetal2"})
+    return _mutated(mutate)
+
+
+@pytest.mark.parametrize("on_net", [False, True], ids=["no_net", "on_a_net"])
+def test_carrier_entries_are_refused_with_nothing_written(tmp_path, on_net):
+    chiplet, pins = _with_entries(on_net)
+    code, out, report = _cli(tmp_path, chiplet=chiplet, pins=pins)
+    assert code == g.EXIT_REFUSED and report["word"] == "refused"
+    assert report["schematic"] is None and not out.exists()
+    assert report["refusals"] == [ENTRIES_REFUSED]
+
+
+@pytest.mark.parametrize("on_net", [False, True], ids=["no_net", "on_a_net"])
+def test_carrier_entries_get_no_handout(tmp_path, on_net):
+    chiplet, pins = _with_entries(on_net)
+    cpath, pin_paths = _inputs(tmp_path, chiplet=chiplet, pins=pins)
+    with pytest.raises(g.SchematicRefused) as refused:
+        g.handout(cpath, pin_paths, tmp_path / "handout")
+    assert refused.value.refusals == [ENTRIES_REFUSED]
+    assert not (tmp_path / "handout").exists()
+
+
 # ---------------------------------------------------------- KiCad itself
 
 @pytest.mark.kicad_cli
