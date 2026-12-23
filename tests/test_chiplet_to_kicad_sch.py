@@ -1224,7 +1224,13 @@ DEVICE_REFUSALS = {
        for case, value in {"none": None, "number": 3, "empty": "", "blank": "  ",
                            "control": "a\x0bb", "line_end": "a\nb", "surrogate": "a\ud800",
                            "quote": 'a"b', "kicad_variable": "${TITLE}",
-                           "kicad_overbar": "~{a}"}.items()},
+                           "kicad_overbar": "~{a}", "kicad_subscript": "a_{b}",
+                           "kicad_escape": "r{slash}s"}.items()},
+    "no_device_key": (_with_devices({k: v for k, v in _device("C1").items() if k != "device"}),
+                      [_nameless(None)]),
+    "id": (_with_devices(_device("C 1")), [{
+        "code": "unmappable_name", "component": "C 1", "field": "component", "value": "C 1",
+        "message": f"carrier device id 'C 1' is not a {g.IDENT_RULE}"}]),
 }
 
 
@@ -1235,20 +1241,6 @@ def test_a_device_the_sheet_cannot_leave_out_is_refused_with_nothing_written(tmp
     assert code == g.EXIT_REFUSED and report["word"] == "refused"
     assert report["schematic"] is None and not out.exists()
     assert report["refusals"] == refusals
-
-
-def test_a_device_without_a_device_key_is_refused(tmp_path):
-    device = _device("C1")
-    del device["device"]
-    code, _out, report = _cli(tmp_path, chiplet=_with_devices(device))
-    assert code == g.EXIT_REFUSED and report["refusals"] == [_nameless(None)]
-
-
-def test_a_device_id_that_is_no_plain_name_is_refused(tmp_path):
-    code, out, report = _cli(tmp_path, chiplet=_with_devices(_device("C 1")))
-    assert code == g.EXIT_REFUSED and not out.exists()
-    assert [(r["code"], r["component"]) for r in report["refusals"]] == [
-        ("unmappable_name", "C 1")]
 
 
 @pytest.mark.parametrize("nets", [[], [_net("bias", ("U2", "SPARE"), ("C1", "PLUS"))]],

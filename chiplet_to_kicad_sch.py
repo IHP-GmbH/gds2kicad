@@ -36,7 +36,7 @@ names its footprint by the die's top cell (``die_footprint``).
 
 A carrier device, a ``carrier_macro`` component, is not drawn: the .chiplet does
 not hold its terminals. The sheet says so below the drawing and names each one
-(``not_drawn_lines``), and the report lists them under
+(carrier_devices.py), and the report lists them under
 ``carrier_devices_not_drawn``, never under ``components``. One on a net is refused
 (``carrier_device_on_net``), since the sheet would lose that connection, and
 ``--handout`` refuses a file with any (``carrier_entries_not_handled``).
@@ -133,7 +133,6 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 import sexpr_io as sx
 import sheet_emit as emit
 from _paths import atomic_write
-from sexpr import sanitize_sexpr_token
 from sheet_emit import GENERATOR, LIB_TABLE, q as _q, symbol_library
 from _vendor.chiplet_format_io import ChipletFormatError
 from _vendor.chiplet_format_io.footprint_ids import (
@@ -153,8 +152,6 @@ PAD_ID_PROPERTY = "IO_PAD_ID"
 # is no component: connectivity reads leave it and its pins out.
 SETUP_MARKER = "chiplet_cosim_setup"
 BASE_DIGEST_PREFIX = "chiplet sha256 "
-# A carrier device component (format 1.7): named on the sheet, not drawn.
-CARRIER_ENTRY = "carrier_macro"
 LIB = "chiplet"
 # The system symbols designer sheets draw with; the draft sheet draws a carrier's
 # pads with their EXT_PAD too.
@@ -270,7 +267,7 @@ class System:
     dies: List[Die]             # every drawn component, carriers included
     nets: List[Tuple[str, List[Tuple[str, str]]]]   # .chiplet order
     carrier_pins: Dict[str, list] = field(default_factory=dict)  # id -> pin list
-    not_drawn: List[Tuple[str, str]] = field(default_factory=list)  # carrier device id, device
+    carrier_devices: list = field(default_factory=list)  # CarrierDevice, named and not drawn
 
     def references(self) -> List[str]:
         """Every Reference the sheet and its read-back use: each component's
@@ -509,57 +506,15 @@ def _pad_footprints(cid: str, pads: list, refusals: List[dict]) -> Dict[str, str
     return out
 
 
-# KiCad expands a text variable (``${X}``, ``@{X}``) and draws ``~{X}`` as an overbar.
-_KICAD_MARKUP = re.compile(r"[$@~]\{")
-
-
-def _is_device_name(value) -> bool:
-    """Whether the sheet shows ``value``, a carrier device's ``device``, unchanged."""
-    return (isinstance(value, str) and bool(value.strip()) and value.isprintable()
-            and sanitize_sexpr_token(value) == value and not _KICAD_MARKUP.search(value))
-
-
-def _device_refusals(comp: dict) -> List[dict]:
-    """Why the sheet cannot name carrier device ``comp`` as left out, if it cannot."""
-    cid, device, out = comp["id"], comp.get("device"), []
-    if not _is_ident(cid):
-        out.append(_refusal(
-            "unmappable_name", f"carrier device id {cid!r} is not a {IDENT_RULE}",
-            component=cid, field="component", value=cid))
-    if not _is_device_name(device):
-        out.append(_refusal(
-            "malformed_chiplet",
-            f"carrier device {cid} has no usable device name (device: {device!r}), so "
-            f"the sheet cannot say what it leaves out.", component=cid, field="device"))
-    if comp.get("io_pads"):
-        out.append(_refusal(
-            "carrier_device_on_net",
-            f"{cid} is a carrier device and has io_pads. The connection sheet does not "
-            f"draw carrier devices, so the nets of these pads would be missing from it. "
-            f"Remove io_pads from {cid} to draw the sheet.", component=cid))
-    return out
-
-
-def not_drawn_lines(system: System) -> List[str]:
-    """What the sheet says of the carrier devices it leaves out, a line each
-    after the first; no line when there is none."""
-    n = len(system.not_drawn)
-    if not n:
-        return []
-    said = ("1 device on the interposer. It is" if n == 1 else
-            f"{n} devices on the interposer. They are")
-    return [f"Not drawn on this sheet: {said} not connected to any net.",
-            *(f"{cid}: {device}" for cid, device in system.not_drawn)]
-
-
-def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = True,
+def build_system(chiplet: dict, pin_lists: Dict[str, list], sheet: bool = True,
                  on_warn: Optional[Callable[[str], None]] = None) -> System:
     """Resolve the .chiplet dies and nets against the pin lists, or raise
     SchematicRefused with every reason the result could not be drawn verbatim.
-    ``draw_pads`` False is for a caller that draws no carrier pad (the handout): a
+    ``sheet`` False is for a caller that draws no sheet (the handout): a carrier
     pad then needs no footprint and no Reference of its own, and carrier devices are
-    refused, a blank sheet having no place to name them. ``on_warn`` takes
+    refused, there being no place to name them. ``on_warn`` takes
     each die pin type warning as one line (default: stderr)."""
+    import carrier_devices      # it imports this module
     refusals: List[dict] = []
     components = chiplet.get("components") or []
     if not isinstance(components, list):
@@ -570,7 +525,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
     dies: List[Die] = []
     refused_terms: Dict[str, set] = {}
     carriers: Dict[str, Optional[list]] = {}    # id -> pin list, None if refused
-    devices: List[Tuple[str, str]] = []         # carrier device id, device, in file order
+    devices: List[dict] = []                    # carrier device components, in file order
+    on_net: List[Tuple[str, str, str]] = []     # net, carrier device id, terminal
     for comp in components:
         cid = comp.get("id") if isinstance(comp, dict) else None
         if not isinstance(cid, str) or not cid:
@@ -583,10 +539,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                 component=cid))
             continue
         kinds[cid] = str(comp.get("type", ""))
-        if kinds[cid] == CARRIER_ENTRY:
-            devices.append((cid, comp.get("device")))
-            if draw_pads:
-                refusals += _device_refusals(comp)
+        if kinds[cid] == carrier_devices.TYPE:
+            devices.append(comp)
             continue
         if kinds[cid] != "die":
             io_pads = comp.get("io_pads")
@@ -610,7 +564,7 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                 cid, plist, refusals, at=("x_um", "y_um"), repeats=False, type_of=_stored_type)
             refused_terms[cid] |= bad
             terminals.sort(key=lambda t: order[t.name])
-            if draw_pads:
+            if sheet:
                 footprints = _pad_footprints(cid, io_pads, refusals)
                 terminals = [replace(t, footprint=footprints.get(t.name, ""))
                              for t in terminals]
@@ -654,12 +608,6 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                 value=cell))
             continue
         dies.append(Die(cid, cell, terminals, footprint=footprint))
-    if devices and not draw_pads:
-        refusals.append(_refusal(
-            "carrier_entries_not_handled",
-            f"gds_to_kicad: this file has carrier entries ({', '.join(cid for cid, _device in devices)}), which "
-            f"gds_to_kicad does not handle yet; it refuses the file rather than leave "
-            f"them out"))
 
     for inst in sorted(pin_lists):
         if kinds.get(inst) != "die":
@@ -723,15 +671,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
                     f"component of the .chiplet", net=name, component=comp,
                     terminal=pin))
                 continue
-            if kinds[comp] == CARRIER_ENTRY:
-                if draw_pads:    # without, every device was refused above
-                    refusals.append(_refusal(
-                        "carrier_device_on_net",
-                        f"net {name} connects {comp}.{pin}, and {comp} is a carrier "
-                        f"device. The connection sheet does not draw carrier devices, "
-                        f"so this connection would be missing from it. Take {comp}.{pin} "
-                        f"off the net to draw the sheet.", net=name, component=comp,
-                        terminal=pin))
+            if kinds[comp] == carrier_devices.TYPE:
+                on_net.append((name, comp, pin))
                 continue
             if kinds[comp] != "die" and comp not in carriers:
                 refusals.append(_refusal(
@@ -768,6 +709,8 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
             owner[key] = name
             endpoints.append(key)
         nets.append((name, endpoints))
+
+    refusals += carrier_devices.refusals(devices, on_net, sheet)
 
     # A carrier pad the netlist does not connect sits on its io_pads net; one
     # it does connect must agree with that net. Which of the two fields wins
@@ -807,7 +750,7 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
     # id may name no component and no other pad.
     named: Dict[str, str] = {cid: f"component {cid}" for cid in kinds}
     for d in dies:
-        if d.kind == "die" or not draw_pads:
+        if d.kind == "die" or not sheet:
             continue
         for t in d.terminals:
             if t.name in named:
@@ -823,7 +766,7 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], draw_pads: bool = Tr
         raise SchematicRefused(refusals)
     return System(system_name(chiplet), dies, nets,
                   {cid: plist for cid, plist in carriers.items() if plist is not None},
-                  devices)
+                  [carrier_devices.CarrierDevice(c["id"], c["device"]) for c in devices])
 
 
 def system_name(chiplet: dict) -> str:
@@ -1173,7 +1116,7 @@ class SheetLayout:
     net_of: Dict[Tuple[str, str], str]
     page_w: float
     page_h: float
-    notes: List[Tuple[str, Tuple[float, float]]]    # not_drawn_lines, each at its left end
+    notes: List[Tuple[str, Tuple[float, float]]]    # carrier_devices.lines, each at its left end
 
     def body(self, d: Die) -> Body:
         s = self.shapes[d.id]
@@ -1204,8 +1147,14 @@ class SheetLayout:
                                net, LABEL if net is not None else NO_CONNECT)
 
 
+def _below(page_h: float) -> float:
+    """The first line free below everything placed on a page ``page_h`` high."""
+    return page_h - TITLE_BLOCK_H - MARGIN + GAP
+
+
 def sheet_layout(system: System) -> SheetLayout:
     """The system sheet's placement, without the setup band."""
+    import carrier_devices      # it imports this module
     nets, _free = expected_connectivity(system)
     net_of = {ep: name for name, eps in nets.items() for ep in eps}
     # The dies in one row in .chiplet order, the first facing right and the
@@ -1223,9 +1172,8 @@ def sheet_layout(system: System) -> SheetLayout:
     origins, page_w, page_h = _place(system.dies, shapes, rows=[row, below])
     # The carrier devices left out are named below the drawing, a line each; the
     # page grows by those lines, so the title and a setup band stay below them.
-    top = page_h - TITLE_BLOCK_H - MARGIN + GAP
-    lines = not_drawn_lines(system)
-    notes = [(line, (MARGIN, top + GRID * i)) for i, line in enumerate(lines)]
+    lines = carrier_devices.lines(system.carrier_devices)
+    notes = [(line, (MARGIN, _below(page_h) + GRID * i)) for i, line in enumerate(lines)]
     if lines:
         page_h += GAP + GRID * len(lines)
         page_w = max(page_w, 2 * MARGIN + max(map(len, lines)) * CHAR_W)
@@ -1246,7 +1194,7 @@ def schematic_node(system: System, base_sha256: str, project: str,
     band_libs, band_items = [], []
     if setup is not None:
         band_libs, band_items, band_w, page_h = setup(
-            sheet, project, page_h - TITLE_BLOCK_H - MARGIN + GAP)
+            sheet, project, _below(page_h))
         page_w = max(page_w, band_w)
 
     lib_symbols, emitted = [], set()
@@ -1616,7 +1564,7 @@ def handout(chiplet_path, pins: Dict[str, str], out_dir, name: Optional[str] = N
             field="project", value=name))
     system, symbols, drawable = None, [], False
     try:
-        system = build_system(chiplet, pin_lists, draw_pads=False, on_warn=on_warn)
+        system = build_system(chiplet, pin_lists, sheet=False, on_warn=on_warn)
     except SchematicRefused as exc:
         refusals += exc.refusals
     if system is not None:
@@ -1784,9 +1732,9 @@ def main(argv=None) -> int:
                                 "terminals": len(d.terminals)} for d in system.dies],
                 "nets": len(result["nets"]),
                 "unconnected_terminals": len(result["unconnected"])})
-            if system.not_drawn:
+            if system.carrier_devices:
                 report["carrier_devices_not_drawn"] = [
-                    {"id": cid, "device": device} for cid, device in system.not_drawn]
+                    d._asdict() for d in system.carrier_devices]
         if args.setup is not None:
             report["setup"] = {
                 "projection": {"path": _report_ref(args.setup, here),

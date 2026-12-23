@@ -83,7 +83,8 @@ def _shown(value) -> str:
 
 def refusals(system: "g.System") -> list:
     """The free texts the sheet draws that no SVG can hold, as refusals. The
-    ids, names, nets and top cells are plain words already."""
+    ids, names, nets and top cells are plain words already, and a carrier
+    device's name is printable (carrier_devices.py)."""
     texts = [(system.name, "the assembly name", {"field": "assembly.name"})]
     texts += [(t.port, f"pin {t.name} of {d.id}: the port name",
                {"component": d.id, "terminal": t.name, "field": "port"})

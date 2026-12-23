@@ -7,7 +7,7 @@ and this code. Three goldens (tests/data/connection_sheet) are compared byte for
 byte: the draft_pair system of tests/fixtures (three dies on a carrier with
 wire-bond pads), carrier_system/, the unit tests' carrier system
 (test_chiplet_to_kicad_sch CARRIER_CHIPLET and PINS) frozen as files, and
-carrier_devices/, the same system with two carrier devices on no net. Between
+carrier_devices.chiplet, the same system with two carrier devices on no net. Between
 them they hold every element kind the renderer draws (the coverage case). Each
 byte rule has a check, run on every golden, and shown to fail on a planted SVG
 that breaks that rule alone.
@@ -39,15 +39,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(__file__).resolve().parent / "data" / "connection_sheet"
 PAIR = Path(__file__).resolve().parent / "fixtures" / "draft_pair"
 SMALL = DATA / "carrier_system"
-DEVICES = DATA / "carrier_devices"
 # name -> (.chiplet, {die: pin list})
 SYSTEMS = {
     "draft_pair": (PAIR / "design.chiplet",
                    {d: PAIR / f"{d}.pins.json" for d in ("U1", "U2", "U3")}),
     "carrier_system": (SMALL / "design.chiplet",
                        {d: SMALL / f"{d}.pins.json" for d in ("U1", "U2")}),
-    "carrier_devices": (DEVICES / "design.chiplet",
-                        {d: DEVICES / f"{d}.pins.json" for d in ("U1", "U2")}),
+    "carrier_devices": (DATA / "carrier_devices.chiplet",
+                        {d: SMALL / f"{d}.pins.json" for d in ("U1", "U2")}),
 }
 NS = "{http://www.w3.org/2000/svg}"
 MIL = 0.0254        # the sheet's unit, mm
@@ -157,6 +156,8 @@ def _refusal_cases():
         chiplet = gt.copy.deepcopy(gt.CARRIER_CHIPLET)
         gt.CARRIER_REFUSALS[case][1](chiplet)
         cases[f"carrier-{case}"] = (chiplet, gt.copy.deepcopy(gt.PINS))
+    for case, (chiplet, _refusals) in gt.DEVICE_REFUSALS.items():
+        cases[f"device-{case}"] = (chiplet, gt.copy.deepcopy(gt.PINS))
     return cases
 
 
@@ -710,21 +711,23 @@ def test_twenty_devices_with_long_names_stay_on_the_page_clear_of_all_else(tmp_p
         (el.text, (int(el.get("x")), int(el.get("y")))) for el in lines]
 
 
-def test_the_setup_band_lies_below_the_devices(tmp_path):
-    cpath, pins = _refused_inputs(tmp_path, gt._with_devices(), gt.PINS)
+def test_the_setup_band_keeps_its_distance_from_the_devices(tmp_path):
+    """The band moves down by as much as the lines take: from the last line it is
+    a gap away, as it is from the drawing on a sheet without devices."""
     setup = ["--setup", str(ct._write_projection(tmp_path / "in")), "--setup-spec", str(ct.SPEC)]
-    code, _svg, sch, _report = _render(tmp_path, None, chiplet=cpath, pins=pins, out=True,
-                                       extra=setup)
-    assert code == g.EXIT_WRITTEN
-    tree = sx.parse(sch.read_text(encoding="utf-8"))
-    band = [float(sx.find(s, "at")[2]) for s in sx.find_all(tree, "symbol")
-            if any(str(p[1]) == g.SETUP_MARKER for p in sx.find_all(s, "property"))]
-    assert band and min(band) > max(y for _text, (_x, y) in gt._sheet_texts(sch)[:3])
 
+    def sheet(folder, chiplet):
+        cpath, pins = _refused_inputs(tmp_path / folder, chiplet, gt.PINS)
+        code, _svg, sch, _report = _render(tmp_path / folder, None, chiplet=cpath, pins=pins,
+                                           out=True, extra=setup)
+        assert code == g.EXIT_WRITTEN
+        band = [float(sx.find(s, "at")[2])
+                for s in sx.find_all(sx.parse(sch.read_text(encoding="utf-8")), "symbol")
+                if any(str(p[1]) == g.SETUP_MARKER for p in sx.find_all(s, "property"))]
+        return min(band), gt._sheet_texts(sch)
 
-@pytest.mark.parametrize("case", sorted(gt.DEVICE_REFUSALS))
-def test_a_refused_device_writes_no_svg(tmp_path, case):
-    chiplet, refusals = gt.DEVICE_REFUSALS[case]
-    cpath, pins = _refused_inputs(tmp_path, chiplet, gt.PINS)
-    code, svg, _sch, report = _render(tmp_path, None, chiplet=cpath, pins=pins)
-    assert code == g.EXIT_REFUSED and report["refusals"] == refusals and not svg.exists()
+    with_devices, texts = sheet("with", gt._with_devices())
+    without, plain = sheet("without", gt.CHIPLET)
+    said = [t for t in texts if t not in plain and t[0] in gt.TWO_NOT_DRAWN]
+    assert [text for text, _at in said] == gt.TWO_NOT_DRAWN
+    assert with_devices - without == pytest.approx(g.GAP + g.GRID * len(said))
