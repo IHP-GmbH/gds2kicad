@@ -3,12 +3,13 @@
 an SVG, form connection-sheet/1.
 
 The assembly review signs these bytes raw, so they depend only on the design
-and this code. Two goldens (tests/data/connection_sheet) are compared byte for
+and this code. Three goldens (tests/data/connection_sheet) are compared byte for
 byte: the draft_pair system of tests/fixtures (three dies on a carrier with
-wire-bond pads) and carrier_system/, the unit tests' carrier system
-(test_chiplet_to_kicad_sch CARRIER_CHIPLET and PINS) frozen as files. Between
+wire-bond pads), carrier_system/, the unit tests' carrier system
+(test_chiplet_to_kicad_sch CARRIER_CHIPLET and PINS) frozen as files, and
+carrier_devices.chiplet, the same system with two carrier devices on no net. Between
 them they hold every element kind the renderer draws (the coverage case). Each
-byte rule has a check, run on both goldens, and shown to fail on a planted SVG
+byte rule has a check, run on every golden, and shown to fail on a planted SVG
 that breaks that rule alone.
 
 A change to a golden's bytes moves the assembly digest of every design whose
@@ -44,6 +45,8 @@ SYSTEMS = {
                    {d: PAIR / f"{d}.pins.json" for d in ("U1", "U2", "U3")}),
     "carrier_system": (SMALL / "design.chiplet",
                        {d: SMALL / f"{d}.pins.json" for d in ("U1", "U2")}),
+    "carrier_devices": (DATA / "carrier_devices.chiplet",
+                        {d: SMALL / f"{d}.pins.json" for d in ("U1", "U2")}),
 }
 NS = "{http://www.w3.org/2000/svg}"
 MIL = 0.0254        # the sheet's unit, mm
@@ -153,6 +156,8 @@ def _refusal_cases():
         chiplet = gt.copy.deepcopy(gt.CARRIER_CHIPLET)
         gt.CARRIER_REFUSALS[case][1](chiplet)
         cases[f"carrier-{case}"] = (chiplet, gt.copy.deepcopy(gt.PINS))
+    for case, (chiplet, _refusals) in gt.DEVICE_REFUSALS.items():
+        cases[f"device-{case}"] = (chiplet, gt.copy.deepcopy(gt.PINS))
     return cases
 
 
@@ -616,7 +621,7 @@ def test_a_script_element_and_an_outside_url_are_caught_too():
 # ------------------------------------------------------------------ coverage
 
 def _missing(kinds):
-    """The kinds with no instance in either golden."""
+    """The kinds with no instance in any golden."""
     drawn = set()
     for name in SYSTEMS:
         drawn |= set(_svg_items(_golden(name).read_text(encoding="utf-8")))
@@ -661,3 +666,68 @@ def test_an_element_of_no_listed_kind_is_caught():
     raw = _golden("carrier_system").read_text(encoding="utf-8")
     assert _unclassed(raw.replace("</svg>", '<circle cx="0" cy="0" r="5"/>\n</svg>')) == [
         f"{NS}circle"]
+
+
+# ------------------------------------------------ the carrier devices it leaves out
+
+def _twenty():
+    """The unit carrier system with twenty devices, their names up to 120 characters."""
+    return gt._with_devices(*[gt._device(f"C{i}_{'x' * (3 * i)}", f"tst_{'long_' * i}cap")
+                              for i in range(1, 21)], base=gt.CARRIER_CHIPLET)
+
+
+def _box(el):
+    """(left, top, right, bottom) of a drawn text, in mils, at the sheet's
+    generous character width."""
+    import connection_sheet_svg as cs
+    x, y, width = int(el.get("x")), int(el.get("y")), len(el.text) * cs.CHAR
+    return x, y - cs.TEXT // 2, x + width, y + cs.TEXT // 2
+
+
+def test_twenty_devices_with_long_names_stay_on_the_page_clear_of_all_else(tmp_path):
+    cpath, pins = _refused_inputs(tmp_path, _twenty(), gt.PINS)
+    code, svg, sch, report = _render(tmp_path, None, chiplet=cpath, pins=pins, out=True)
+    assert code == g.EXIT_WRITTEN and len(report["carrier_devices_not_drawn"]) == 20
+    items = _svg_items(svg.read_text(encoding="utf-8"))
+    page = items["sheet"][0]
+    width, height = int(page.get("width")), int(page.get("height"))
+    lines = items["not-drawn"]
+    assert len(lines) == 21
+    boxes = [_box(el) for el in lines]
+    assert all(0 < left and right < width and 0 < top and bottom < height
+               for left, top, right, bottom in boxes)
+    # Each line below the one before it, all of them above the title.
+    assert all(a[3] < b[1] for a, b in zip(boxes, boxes[1:]))
+    assert boxes[-1][3] < min(_box(el)[1] for el in items["title"])
+    # And below everything that is drawn.
+    drawn = [int(r.get("y")) + int(r.get("height")) for kind in ("symbol", "pad")
+             for r in items[kind]]
+    drawn += [int(r.get("y")) + int(r.get("height"))
+              for kind in ("label-left", "label-right") for g_ in items.get(kind, [])
+              for r in g_.iter(f"{NS}rect")]
+    assert max(drawn) < boxes[0][1]
+    # The .kicad_sch holds the same lines at the same places.
+    assert [(text, (_mil(x), _mil(y))) for text, (x, y) in gt._sheet_texts(sch)] == [
+        (el.text, (int(el.get("x")), int(el.get("y")))) for el in lines]
+
+
+def test_the_setup_band_keeps_its_distance_from_the_devices(tmp_path):
+    """The band moves down by as much as the lines take: from the last line it is
+    a gap away, as it is from the drawing on a sheet without devices."""
+    setup = ["--setup", str(ct._write_projection(tmp_path / "in")), "--setup-spec", str(ct.SPEC)]
+
+    def sheet(folder, chiplet):
+        cpath, pins = _refused_inputs(tmp_path / folder, chiplet, gt.PINS)
+        code, _svg, sch, _report = _render(tmp_path / folder, None, chiplet=cpath, pins=pins,
+                                           out=True, extra=setup)
+        assert code == g.EXIT_WRITTEN
+        band = [float(sx.find(s, "at")[2])
+                for s in sx.find_all(sx.parse(sch.read_text(encoding="utf-8")), "symbol")
+                if any(str(p[1]) == g.SETUP_MARKER for p in sx.find_all(s, "property"))]
+        return min(band), gt._sheet_texts(sch)
+
+    with_devices, texts = sheet("with", gt._with_devices())
+    without, plain = sheet("without", gt.CHIPLET)
+    said = [t for t in texts if t not in plain and t[0] in gt.TWO_NOT_DRAWN]
+    assert [text for text, _at in said] == gt.TWO_NOT_DRAWN
+    assert with_devices - without == pytest.approx(g.GAP + g.GRID * len(said))

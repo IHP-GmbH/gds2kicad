@@ -1130,41 +1130,126 @@ def test_a_source_gets_no_handout(tmp_path):
 
 # ---------------------------------------------------------- carrier device entries
 
-# A carrier device (a carrier_macro component) is not drawn yet. Left on no net
-# it would be skipped like a pad-less carrier, so the sheet would look complete
-# without it; on a net it would read as a stray non-die endpoint.
-ENTRIES_REFUSED = {
+# A carrier device (a carrier_macro component) is not drawn: the sheet names each
+# one it leaves out. On a net it is refused, since that connection would be lost.
+NO_HANDOUT = {
     "code": "carrier_entries_not_handled",
     "message": "gds_to_kicad: this file has carrier entries (C1, C2), which gds_to_kicad "
                "does not handle yet; it refuses the file rather than leave them out"}
+TWO_NOT_DRAWN = ["Not drawn on this sheet: 2 devices on the interposer. "
+                 "They are not connected to any net.",
+                 "C1: tst_cap", "C2: tst_shunt"]
 
 
-def _with_entries(on_net):
-    def mutate(c, p):
-        c["components"] += [{"id": "C1", "type": "carrier_macro", "device": "cap_cmim"},
-                            {"id": "C2", "type": "carrier_macro", "device": "cap_cmim"}]
-        if on_net:
-            c["netlist"]["nets"][2]["connections"].append(
-                {"component": "C1", "pin": "PLUS", "layer": "TopMetal2"})
-    return _mutated(mutate)
+def _device(cid, device="tst_cap", **keys):
+    return {"id": cid, "type": "carrier_macro", "device": device, "params": {"w": 10.0},
+            "anchor": "bbox_center", "position": {"x": 500.0, "y": 300.0, "z": 0.0}, **keys}
 
 
-@pytest.mark.parametrize("on_net", [False, True], ids=["no_net", "on_a_net"])
-def test_carrier_entries_are_refused_with_nothing_written(tmp_path, on_net):
-    chiplet, pins = _with_entries(on_net)
-    code, out, report = _cli(tmp_path, chiplet=chiplet, pins=pins)
+def _with_devices(*devices, nets=(), base=None):
+    """The unit system (or ``base``) with ``devices``, its netlist gaining ``nets``."""
+    chiplet = copy.deepcopy(CHIPLET if base is None else base)
+    chiplet["components"] += devices or [_device("C1"), _device("C2", "tst_shunt")]
+    chiplet["netlist"]["nets"] += nets
+    return chiplet
+
+
+def _sheet_texts(sch):
+    """The free texts of a sheet, top down, each with its place."""
+    tree = sx.parse(Path(sch).read_text(encoding="utf-8"))
+    found = [(str(t[1]), tuple(float(v) for v in sx.find(t, "at")[1:3]))
+             for t in sx.find_all(tree, "text")]
+    return sorted(found, key=lambda t: t[1][1])
+
+
+def test_the_sheet_names_every_carrier_device_it_does_not_draw(tmp_path):
+    code, out, report = _cli(tmp_path, chiplet=_with_devices())
+    assert code == g.EXIT_WRITTEN and report["word"] == "written"
+    assert [text for text, _at in _sheet_texts(out)] == TWO_NOT_DRAWN
+    assert report["carrier_devices_not_drawn"] == [
+        {"id": "C1", "device": "tst_cap"}, {"id": "C2", "device": "tst_shunt"}]
+    # The sheet import expects a symbol for each component the report lists.
+    assert [c["id"] for c in report["components"]] == ["U1", "U2"]
+
+
+def test_one_carrier_device_is_named_in_the_singular(tmp_path):
+    _code, out, _report = _cli(tmp_path, chiplet=_with_devices(_device("C1")))
+    assert [text for text, _at in _sheet_texts(out)] == [
+        "Not drawn on this sheet: 1 device on the interposer. It is not connected to any net.",
+        "C1: tst_cap"]
+
+
+def test_the_devices_change_nothing_else_of_the_sheet(tmp_path):
+    """The same symbols, wires and labels at the same places."""
+    def items(folder, chiplet):
+        _code, out, _report = _cli(tmp_path / folder, chiplet=chiplet)
+        tree = sx.parse(out.read_text(encoding="utf-8"))
+        return [n for n in tree[1:] if sx.head(n) not in ("text", "paper", "title_block")]
+    assert items("with", _with_devices()) == items("without", CHIPLET)
+
+
+def test_without_devices_the_sheet_and_the_report_say_nothing_of_them(tmp_path):
+    _code, out, report = _cli(tmp_path)
+    assert _sheet_texts(out) == [] and "carrier_devices_not_drawn" not in report
+
+
+def _on_net(net, pin, device):
+    return {"code": "carrier_device_on_net", "net": net, "component": device, "terminal": pin,
+            "message": f"net {net} connects {device}.{pin}, and {device} is a carrier device. "
+                       f"The connection sheet does not draw carrier devices, so this connection "
+                       f"would be missing from it. Take {device}.{pin} off the net to draw the "
+                       f"sheet."}
+
+
+HAS_PADS = {
+    "code": "carrier_device_on_net", "component": "C1",
+    "message": "C1 is a carrier device and has io_pads. The connection sheet does not draw "
+               "carrier devices, so the nets of these pads would be missing from it. Remove "
+               "io_pads from C1 to draw the sheet."}
+
+
+def _nameless(value):
+    return {"code": "malformed_chiplet", "component": "C1", "field": "device",
+            "message": f"carrier device C1 has no usable device name (device: {value!r}), so "
+                       f"the sheet cannot say what it leaves out."}
+
+
+DEVICE_REFUSALS = {
+    "with_a_die": (_with_devices(nets=[_net("bias", ("U2", "SPARE"), ("C1", "PLUS"))]),
+                   [_on_net("bias", "PLUS", "C1")]),
+    "two_devices": (_with_devices(nets=[_net("mid", ("C1", "MINUS"), ("C2", "A"))]),
+                    [_on_net("mid", "MINUS", "C1"), _on_net("mid", "A", "C2")]),
+    "io_pads": (_with_devices(_device("C1", io_pads=[_pad("P1", 1, 1, net="VDD")])), [HAS_PADS]),
+    **{f"name_{case}": (_with_devices(_device("C1", value)), [_nameless(value)])
+       for case, value in {"none": None, "number": 3, "empty": "", "blank": "  ",
+                           "control": "a\x0bb", "line_end": "a\nb", "surrogate": "a\ud800",
+                           "quote": 'a"b', "kicad_variable": "${TITLE}",
+                           "kicad_overbar": "~{a}", "kicad_subscript": "a_{b}",
+                           "kicad_escape": "r{slash}s"}.items()},
+    "no_device_key": (_with_devices({k: v for k, v in _device("C1").items() if k != "device"}),
+                      [_nameless(None)]),
+    "id": (_with_devices(_device("C 1")), [{
+        "code": "unmappable_name", "component": "C 1", "field": "component", "value": "C 1",
+        "message": f"carrier device id 'C 1' is not a {g.IDENT_RULE}"}]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DEVICE_REFUSALS))
+def test_a_device_the_sheet_cannot_leave_out_is_refused_with_nothing_written(tmp_path, case):
+    chiplet, refusals = DEVICE_REFUSALS[case]
+    code, out, report = _cli(tmp_path, chiplet=chiplet)
     assert code == g.EXIT_REFUSED and report["word"] == "refused"
     assert report["schematic"] is None and not out.exists()
-    assert report["refusals"] == [ENTRIES_REFUSED]
+    assert report["refusals"] == refusals
 
 
-@pytest.mark.parametrize("on_net", [False, True], ids=["no_net", "on_a_net"])
-def test_carrier_entries_get_no_handout(tmp_path, on_net):
-    chiplet, pins = _with_entries(on_net)
-    cpath, pin_paths = _inputs(tmp_path, chiplet=chiplet, pins=pins)
+@pytest.mark.parametrize("nets", [[], [_net("bias", ("U2", "SPARE"), ("C1", "PLUS"))]],
+                         ids=["no_net", "on_a_net"])
+def test_carrier_devices_get_no_handout(tmp_path, nets):
+    cpath, pin_paths = _inputs(tmp_path, chiplet=_with_devices(nets=nets))
     with pytest.raises(g.SchematicRefused) as refused:
         g.handout(cpath, pin_paths, tmp_path / "handout")
-    assert refused.value.refusals == [ENTRIES_REFUSED]
+    assert refused.value.refusals == [NO_HANDOUT]
     assert not (tmp_path / "handout").exists()
 
 
@@ -1173,7 +1258,9 @@ def test_carrier_entries_get_no_handout(tmp_path, on_net):
 @pytest.mark.kicad_cli
 @pytest.mark.parametrize("chiplet, pins", [
     (CHIPLET, PINS), (CARRIER_CHIPLET, PINS),
-    (_bus_named(CARRIER_CHIPLET), _bus_named(PINS))], ids=["dies", "carrier", "bus_names"])
+    (_bus_named(CARRIER_CHIPLET), _bus_named(PINS)),
+    (_with_devices(base=CARRIER_CHIPLET), PINS)],
+    ids=["dies", "carrier", "bus_names", "carrier_devices"])
 def test_kicad_cli_netlist_matches_the_description(tmp_path, chiplet, pins):
     if shutil.which("kicad-cli") is None:
         if os.environ.get("GDS_TO_KICAD_REQUIRE_KICAD_CLI") == "1":
