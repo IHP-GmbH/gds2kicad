@@ -4,7 +4,8 @@
 
 It draws the model chiplet_to_kicad_sch builds for the .kicad_sch
 (``sheet_layout``): the same die symbols, pins, labels, no-connect marks and
-carrier pads, at the same places, with the texts KiCad shows. The
+carrier pads, and the same lines naming the carrier devices it leaves out, at
+the same places, with the texts KiCad shows. The
 co-simulation setup band is not drawn. The assembly review signs these bytes
 raw, so they depend only on the design and this code:
   * no time, path, host, tool version or uuid; the .chiplet's sha256 is in the
@@ -14,7 +15,8 @@ raw, so they depend only on the design and this code:
   * text is <text> in the generic family monospace at one size, and a label
     box is sized from its character count, never from a font;
   * elements follow the model's order: the title block, each die (its body,
-    then each pin with its label or flag), each carrier pad;
+    then each pin with its label or flag), each carrier pad, each line on
+    the devices left out;
   * no script, no event attribute, nothing outside the file (no <image>, no
     href, no url()), UTF-8, LF, one final newline.
 
@@ -33,7 +35,7 @@ FORM = "connection-sheet/1"
 # Every kind of element the renderer draws, the class it carries.
 KINDS = ("sheet", "title", "symbol", "reference", "value", "pin-left", "pin-right",
          "pin-name", "pin-number", "wire", "label-left", "label-right", "no-connect",
-         "pad")
+         "pad", "not-drawn")
 
 MIL_MM = 0.0254
 
@@ -203,6 +205,9 @@ def render(system: "g.System", base_sha256: str) -> str:
         body += _die(lay, d)
     for p in lay.pads():
         body += _pad(p)
+    for line, at in lay.notes:
+        x, y = _xy(at)
+        body.append(_el("not-drawn", "text", _shown(line), x=x, y=y))
     root = _tag("svg", inner="\n" + "\n".join(body) + "\n",
                 xmlns="http://www.w3.org/2000/svg", data_form=FORM,
                 width=w // SCALE, height=h // SCALE, viewBox=f"0 0 {w} {h}",
