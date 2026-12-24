@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What chiplet_to_kicad_sch.py and the modules it calls share: the rule for a
-component id on a sheet, and the form of a refusal. It imports none of them."""
+"""What chiplet_to_kicad_sch.py and carrier_devices.py share: the rule for a
+component id on a sheet, and the form of a refusal. It imports neither."""
 
 from _vendor.chiplet_format_io.sheet_names import is_sheet_name
 

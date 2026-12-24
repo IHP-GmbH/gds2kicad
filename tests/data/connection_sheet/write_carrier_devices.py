@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Write carrier_devices.chiplet with chiplet-spec's own writer.
 
-The dies, nets and pads are carrier_system's; C1 and X2 are two devices of a made-up
-carrier package, on no net. Last run with chiplet-spec 1.43.0:
+The die pins and the pads are read from carrier_system, and the nets are the same; C1
+and X2 are two devices of a made-up carrier package, on no net. Last run with
+chiplet-spec 815a20e:
 
     PYTHONPATH=<chiplet-spec>/description/src python write_carrier_devices.py
 
@@ -11,6 +12,7 @@ The stored sheet prints this file's sha256, so render it again after a rewrite.
 import json
 from pathlib import Path
 
+import yaml
 from chiplet_system_description.builder import SystemBuilder
 from chiplet_system_description.elaborate import emit
 from chiplet_system_description.model import (
@@ -18,9 +20,6 @@ from chiplet_system_description.model import (
     PlacedDevice, Port, Position, Role, Technology)
 
 HERE = Path(__file__).resolve().parent
-PADS = [("J_VDD", "VDD", 100.0, 500.0), ("J_S0", "sig0", 1900.0, 600.0),
-        ("J_P", "probe", 1000.0, 950.0), ("J_EXT", "ext", 1000.0, 50.0),
-        ("J_NC", "", 1900.0, 400.0)]
 LINK = InterfaceDefinition("two-wire", lane_count=2)
 
 
@@ -32,10 +31,18 @@ def die(inst, top_cell, role, lanes):
                (Port("link", LINK, role, lanes),))
 
 
+def pads():
+    design = yaml.safe_load((HERE / "carrier_system" / "design.chiplet").read_text())
+    carrier = next(c for c in design["components"] if c["type"] == "interposer")
+    return tuple(InterposerIoPad(p["id"], p.get("net", ""), Position(**p["position"]),
+                                 p["size"]["x"], p["size"]["y"], p["io_class"], p["layer"])
+                 for p in carrier["io_pads"])
+
+
 def main():
     system = SystemBuilder("sys", Interposer(
         "test_carrier", "CARRIER", Dimensions(2000.0, 1000.0, 13.83), Position(1000.0, 500.0),
-        tuple(InterposerIoPad(i, net, Position(x, y), 80.0, 80.0) for i, net, x, y in PADS)))
+        pads()))
     system.add_technology(Technology("test_carrier", "a made-up carrier package",
                                      package_revision="1"))
     system.add_technology(Technology("test_die", "a made-up die process"))
