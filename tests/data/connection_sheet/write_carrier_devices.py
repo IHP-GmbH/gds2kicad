@@ -3,7 +3,7 @@
 
 The die pins and the pads are read from carrier_system, and the nets are the same; C1
 and X2 are two devices of a made-up carrier package, on no net. Last run with
-chiplet-spec 815a20e:
+chiplet-spec release 1.43.0:
 
     PYTHONPATH=<chiplet-spec>/description/src python write_carrier_devices.py
 
