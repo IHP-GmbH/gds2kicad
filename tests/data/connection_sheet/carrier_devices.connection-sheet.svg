@@ -16,7 +16,7 @@ text{fill:#000000;dominant-baseline:central}
 </style>
 <rect class="sheet" x="0" y="0" width="7800" height="7000"/>
 <text class="title" x="1000" y="5600">sys</text>
-<text class="title" x="1000" y="5700">chiplet sha256 b311a8c0cebc1a5963edbf3ddce81649d0a12b59b9be523465661f55ac121027</text>
+<text class="title" x="1000" y="5700">chiplet sha256 c32ffe7f0c59bdd4636076c8d104e26cc8847c4170cf5b6a50dd3993f836aa71</text>
 <rect class="symbol" x="1800" y="1000" width="800" height="600"/>
 <text class="reference" x="2200" y="1250">U1</text>
 <text class="value" x="2200" y="1350">DIE_A</text>

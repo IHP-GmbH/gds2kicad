@@ -130,10 +130,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+import carrier_devices
 import sexpr_io as sx
 import sheet_emit as emit
 from _paths import atomic_write
 from sheet_emit import GENERATOR, LIB_TABLE, q as _q, symbol_library
+from sheet_rules import IDENT_RULE, is_ident as _is_ident, refusal as _refusal
 from _vendor.chiplet_format_io import ChipletFormatError
 from _vendor.chiplet_format_io.footprint_ids import (
     FootprintIdError, die_footprint, ext_pad_footprint)
@@ -173,9 +175,7 @@ EXIT_CHECK = 4
 # follows chiplet_format_io.sheet_names (is_sheet_name: plain, with [N]
 # subscripts), the rule chiplet-spec's sheet imports read back with. A
 # component id, top cell or project name is that rule without subscripts
-# (_is_ident).
-#: How a refusal states the rule of _is_ident.
-IDENT_RULE = "plain [A-Za-z0-9_.+-] name"
+# (sheet_rules.is_ident).
 
 # KiCad pin electrical types, the shared table's; a carrier pin's type must be
 # one of them (a die pin's comes from kicad_type, which gives only these).
@@ -220,10 +220,6 @@ class SchematicRefused(Exception):
     def __init__(self, refusals: List[dict]):
         self.refusals = refusals
         super().__init__("; ".join(r["message"] for r in refusals))
-
-
-def _refusal(code: str, message: str, **where) -> dict:
-    return {"code": code, "message": message, **where}
 
 
 def _warn(line: str) -> None:
@@ -274,10 +270,6 @@ class System:
         id, and each carrier pad's id, the Reference of its EXT_PAD."""
         return [d.id for d in self.dies] + [t.name for d in self.dies if d.kind != "die"
                                             for t in d.terminals]
-
-
-def _is_ident(value) -> bool:
-    return is_sheet_name(value) and "[" not in value
 
 
 def load_chiplet(path) -> Tuple[dict, str]:
@@ -514,7 +506,6 @@ def build_system(chiplet: dict, pin_lists: Dict[str, list], sheet: bool = True,
     pad then needs no footprint and no Reference of its own, and carrier devices are
     refused, there being no place to name them. ``on_warn`` takes
     each die pin type warning as one line (default: stderr)."""
-    import carrier_devices      # it imports this module
     refusals: List[dict] = []
     components = chiplet.get("components") or []
     if not isinstance(components, list):
@@ -1154,7 +1145,6 @@ def _below(page_h: float) -> float:
 
 def sheet_layout(system: System) -> SheetLayout:
     """The system sheet's placement, without the setup band."""
-    import carrier_devices      # it imports this module
     nets, _free = expected_connectivity(system)
     net_of = {ep: name for name, eps in nets.items() for ep in eps}
     # The dies in one row in .chiplet order, the first facing right and the

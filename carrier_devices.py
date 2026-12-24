@@ -13,8 +13,8 @@ sheet has no place to name them, so a handout refuses every file that has any.
 
 from typing import List, NamedTuple, Tuple
 
-import chiplet_to_kicad_sch as g
 from sexpr import sanitize_sexpr_token
+from sheet_rules import IDENT_RULE, is_ident, refusal
 
 TYPE = "carrier_macro"
 
@@ -41,30 +41,30 @@ def refusals(components: List[dict], on_net: List[Tuple[str, str, str]],
         return []
     if not sheet:
         ids = ", ".join(c["id"] for c in components)
-        return [g._refusal(
+        return [refusal(
             "carrier_entries_not_handled",
             f"gds_to_kicad: this file has carrier entries ({ids}), which gds_to_kicad "
             f"does not handle yet; it refuses the file rather than leave them out")]
     out = []
     for comp in components:
         cid, device = comp["id"], comp.get("device")
-        if not g._is_ident(cid):
-            out.append(g._refusal(
-                "unmappable_name", f"carrier device id {cid!r} is not a {g.IDENT_RULE}",
+        if not is_ident(cid):
+            out.append(refusal(
+                "unmappable_name", f"carrier device id {cid!r} is not a {IDENT_RULE}",
                 component=cid, field="component", value=cid))
         if not _is_device_name(device):
-            out.append(g._refusal(
+            out.append(refusal(
                 "malformed_chiplet",
                 f"carrier device {cid} has no usable device name (device: {device!r}), so "
                 f"the sheet cannot say what it leaves out.", component=cid, field="device"))
         if comp.get("io_pads"):
-            out.append(g._refusal(
+            out.append(refusal(
                 "carrier_device_on_net",
                 f"{cid} is a carrier device and has io_pads. The connection sheet does not "
                 f"draw carrier devices, so the nets of these pads would be missing from it. "
                 f"Remove io_pads from {cid} to draw the sheet.", component=cid))
     for net, cid, pin in on_net:
-        out.append(g._refusal(
+        out.append(refusal(
             "carrier_device_on_net",
             f"net {net} connects {cid}.{pin}, and {cid} is a carrier device. The "
             f"connection sheet does not draw carrier devices, so this connection would be "

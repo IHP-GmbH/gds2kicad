@@ -7,7 +7,8 @@ and this code. Three goldens (tests/data/connection_sheet) are compared byte for
 byte: the draft_pair system of tests/fixtures (three dies on a carrier with
 wire-bond pads), carrier_system/, the unit tests' carrier system
 (test_chiplet_to_kicad_sch CARRIER_CHIPLET and PINS) frozen as files, and
-carrier_devices.chiplet, the same system with two carrier devices on no net. Between
+carrier_devices.chiplet, the same system with two carrier devices on no net, written
+by chiplet-spec (write_carrier_devices.py). Between
 them they hold every element kind the renderer draws (the coverage case). Each
 byte rule has a check, run on every golden, and shown to fail on a planted SVG
 that breaks that rule alone.

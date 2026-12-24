@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1251,6 +1252,16 @@ def test_carrier_devices_get_no_handout(tmp_path, nets):
         g.handout(cpath, pin_paths, tmp_path / "handout")
     assert refused.value.refusals == [NO_HANDOUT]
     assert not (tmp_path / "handout").exists()
+
+
+def test_the_carrier_device_rules_load_without_the_sheet_writer():
+    """The writer imports them, so they must not import it back."""
+    root = Path(__file__).resolve().parent.parent
+    run = subprocess.run(
+        [sys.executable, "-c", "import sys, carrier_devices; "
+                               "print('chiplet_to_kicad_sch' in sys.modules)"],
+        cwd=root, capture_output=True, text=True)
+    assert (run.returncode, run.stdout.strip()) == (0, "False"), run.stderr
 
 
 # ---------------------------------------------------------- KiCad itself
