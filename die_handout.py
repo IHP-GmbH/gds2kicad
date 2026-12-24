@@ -22,7 +22,7 @@ A die folder is read the way the classic import reads it, so the handout
 draws no die that import would refuse. The checks mirror three functions of
 the chiplet-spec system description: ``source.inventory.read_die_folder``
 (die block, process and technology, inventory path, pad rows and their ports,
-supply domains), ``classic_import._bound`` and ``classic_import._agree`` (the
+supply domains and their currents), ``classic_import._bound`` and ``classic_import._agree`` (the
 contract and the inventory name the same pads on the same ports). They are a
 copy to keep in step with those until a schema-free die-folder reader lands in
 ``chiplet_format_io`` and both sides call it. Schema admission is not run: the
@@ -59,7 +59,7 @@ from _vendor.chiplet_format_io.pad_numbers import pad_numbers
 from _vendor.chiplet_format_io.pins import KICAD_TYPE_OF_TERMINAL
 from _vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 from _vendor.chiplet_format_io.supply_domains import (
-    SupplyDomainError, read_supply_currents, states_current)
+    SupplyDomainError, read_supply_currents, read_supply_domains, states_current)
 from _vendor.chiplet_format_io.technology import TECHNOLOGY_OF_PDK
 
 SYSTEM_LIB = c.SYSTEM_LIB
@@ -109,21 +109,23 @@ def _technology(data: dict) -> None:
 
 
 def _supply(data: dict) -> None:
-    """Supply domains the import reads (``inventory._supply``)."""
+    """The supply domains and currents the import reads, each in a contract of
+    the minor that added it or later: ``inventory._supply``, in its order."""
+    above = reads_element_level(data)
     stamped = _parse_contract_version(data.get("version"))
     try:
-        read_supply_currents(data, CONTRACT, above_floor=reads_element_level(data))
+        _, volts = read_supply_domains(data, CONTRACT, above_floor=above)
+        entries = (data.get("supply_domains") or {}).values()
+        for since, what, carried in (
+                ((1, 2), "supply_domains", volts is not None),
+                ((1, 3), "a current in supply_domains", any(map(states_current, entries)))):
+            if carried and stamped is not None and stamped < since:
+                raise Refused("die_folder", f"{CONTRACT}: {what} needs die contract "
+                                            f"{since[0]}.{since[1]}, and this contract says "
+                                            f"{data['version']!r}")
+        read_supply_currents(data, CONTRACT, above_floor=above)
     except SupplyDomainError as exc:
         raise Refused("die_folder", str(exc))
-    declared = data.get("supply_domains")
-    for since, what, carried in (
-            ((1, 2), "supply_domains", declared is not None),
-            ((1, 3), "a current in supply_domains",
-             any(map(states_current, (declared or {}).values())))):
-        if carried and stamped is not None and stamped < since:
-            raise Refused("die_folder", f"{CONTRACT}: {what} needs die contract "
-                                        f"{since[0]}.{since[1]}, and this contract says "
-                                        f"{data['version']!r}")
 
 
 def _ports(rel: str, document: dict) -> None:

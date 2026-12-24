@@ -281,6 +281,9 @@ def test_supply_domains_the_import_reads_are_drawn(out, version, current):
                 "says '1.1'"),
     ("1.2", CURRENT, "die-contract.json: a current in supply_domains needs die contract 1.3, "
                      "and this contract says '1.2'"),
+    # Breaks two rules: the version is named first, as the import names it.
+    ("1.2", {"avg_amps": 0.2}, "die-contract.json: a current in supply_domains needs die "
+                               "contract 1.3, and this contract says '1.2'"),
     ("1.3", {**CURRENT, "peak_amps": 0.1}, "peak_amps 0.1 is below avg_amps 0.2; a peak is not "
                                            "below the average"),
     ("1.3", {"avg_amps": 0.2}, "avg_amps is stated without basis; write \"stated\" when the "
@@ -292,6 +295,11 @@ def test_supply_domains_the_import_refuses_are_refused(out, version, current, me
     refusals = _refused(out, [_supplied(out, version, **current)])
     assert [r["code"] for r in refusals] == ["die_folder"]
     assert refusals[0]["message"].endswith(message)
+
+
+def test_a_basis_of_a_newer_contract_is_not_a_supply_refusal(out):
+    folder = _supplied(out, "1.4", avg_amps=0.2, basis="measured")
+    dh._supply(json.loads((folder / "die-contract.json").read_text(encoding="utf-8")))
 
 
 def test_a_direction_that_is_no_word_is_refused(out):
