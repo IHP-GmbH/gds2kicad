@@ -253,6 +253,47 @@ def test_one_folder_given_twice_is_named_as_such(out):
     assert [r["code"] for r in refusals] == ["die_folder_twice"]
 
 
+CURRENT = {"avg_amps": 0.2, "peak_amps": 0.5, "basis": "assumed"}
+
+
+def _supplied(out, version, **current):
+    """DRIVER with the volts of its two domains, and ``current`` on VDD."""
+    folder = _folder(out / "A", "A", DRIVER)
+
+    def change(d):
+        d["version"] = version
+        for term in d["terminals"]:
+            if term["role"] in ("power", "ground"):
+                term["supply_domain"] = term["name"]
+        d["supply_domains"] = {"VDD": {"volts": 1.2, **current}, "VSS": {"volts": 0}}
+    _edit(folder, "die-contract.json", change)
+    return folder
+
+
+@pytest.mark.parametrize("version, current", [
+    ("1.2", {}), ("1.3", {}), ("1.3", CURRENT), ("1.3", {"avg_amps": 0.2, "basis": "stated"})])
+def test_supply_domains_the_import_reads_are_drawn(out, version, current):
+    dh.die_handout([_supplied(out, version, **current)], out, 80, name="sheet_first")
+
+
+@pytest.mark.parametrize("version, current, message", [
+    ("1.1", {}, "die-contract.json: supply_domains needs die contract 1.2, and this contract "
+                "says '1.1'"),
+    ("1.2", CURRENT, "die-contract.json: a current in supply_domains needs die contract 1.3, "
+                     "and this contract says '1.2'"),
+    ("1.3", {**CURRENT, "peak_amps": 0.1}, "peak_amps 0.1 is below avg_amps 0.2; a peak is not "
+                                           "below the average"),
+    ("1.3", {"avg_amps": 0.2}, "avg_amps is stated without basis; write \"stated\" when the "
+                               "die's owner states this current, \"assumed\" for any other "
+                               "number"),
+    ("1.4", {**CURRENT, "avg_amps": -1}, "avg_amps is -1; a current is a number of amperes "
+                                         "above 0")])
+def test_supply_domains_the_import_refuses_are_refused(out, version, current, message):
+    refusals = _refused(out, [_supplied(out, version, **current)])
+    assert [r["code"] for r in refusals] == ["die_folder"]
+    assert refusals[0]["message"].endswith(message)
+
+
 def test_a_direction_that_is_no_word_is_refused(out):
     folder = _folder(out / "A", "A", DRIVER)
     _edit(folder, "die-contract.json",
