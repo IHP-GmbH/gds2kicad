@@ -1,4 +1,4 @@
-# chiplet-spec bf519ff51963d320d135e2c6ddf667d0a0666711 reference/python/chiplet_format_io
+# chiplet-spec 3ee25a3e743f8617794fbc9227a17f9894fdde06 reference/python/chiplet_format_io
 ffab72f1fa483936a00a9b68ff1033b1ddaf6833f5f325d5e97538eeba162bf6  __init__.py
 98cb13cdd175789e0df472031f423894dcab162cbd1faf8531339c18b48e0db1  die_contract.py
 b725962ef4153d8c0e5749ed411c6eaefd848a589d811bcd88a4fc9e20443863  footprint_ids.py
