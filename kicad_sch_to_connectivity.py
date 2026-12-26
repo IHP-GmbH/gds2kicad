@@ -127,6 +127,7 @@ from typing import List, NamedTuple, Optional
 
 import kicad_sch_netlist as native
 import sexpr_io as sx
+import sheet_stamp
 from _paths import atomic_write
 from chiplet_to_kicad_sch import (BASE_DIGEST_PREFIX, IDENTITY_PROPERTY, LIB,
                                   SETUP_MARKER, _report_ref, _sha256)
@@ -621,7 +622,8 @@ def read_form(netlist, schematic, generator_report, out_form, erc=None,
     form = _form(tree, schematic, out_form, sources, mode,
                  lambda: _erc_refusals(erc, schematic) if erc else [])
     form["front_end"] = _front_end(mode, out_form, _value(sx.find(tree, "design") or [], "tool"),
-                                   [p for p in (netlist, schematic, erc) if p])
+                                   [p for p in (netlist, schematic, erc) if p],
+                                   **_stamp_key(mode, schematic))
     return form
 
 
@@ -652,8 +654,25 @@ def read_form_native(schematic, generator_report, out_form, library=None, *,
         version, netlister = model["schematic_version"], model["netlister"]
         inputs = model["inputs"]
     form["front_end"] = _front_end(mode, out_form, netlister, inputs,
-                                   schematic_version=version, netlister=netlister)
+                                   schematic_version=version, netlister=netlister,
+                                   **_stamp_key(mode, schematic))
     return form
+
+
+def sheet_stamp_of(schematic):
+    """``(stamp, note)`` of ``schematic``'s title-block comment 2, as
+    sheet_stamp.read gives them."""
+    tree = _parse(schematic, "kicad_sch", "schematic")
+    return sheet_stamp.read(tree, os.path.basename(schematic))
+
+
+def _stamp_key(mode, schematic) -> dict:
+    """A classic sheet's stamp as ``front_end.sheet_digest``, written as read;
+    no key for a sheet without one, and none for other sheets."""
+    if mode.sheet != "classic":
+        return {}
+    stamp, _note = sheet_stamp_of(schematic)
+    return {"sheet_digest": stamp} if stamp else {}
 
 
 def _native_model(schematic, mode, model=None):
@@ -843,7 +862,7 @@ def main(argv=None) -> int:
     args.schematic, args.out_form = paths[0], paths[-1]
     args.generator_report = None if drawn else paths[1]
     try:
-        _mode(args.mode, {"generator_report": args.generator_report, "library": args.library,
+        mode = _mode(args.mode, {"generator_report": args.generator_report, "library": args.library,
                           "system_library": args.system_library})
     except ValueError as exc:
         ap.error(str(exc))
@@ -859,6 +878,10 @@ def main(argv=None) -> int:
     except InputError as exc:
         print(f"{READER}: {exc}", file=sys.stderr)
         return EXIT_INPUT
+    if mode.sheet == "classic":
+        _stamp, note = sheet_stamp_of(args.schematic)
+        if note:
+            print(f"{READER}: {note}", file=sys.stderr)
     write_form(form, args.out_form)
     print(f"{args.out_form}: {len(form['symbols'])} symbols, {len(form['nets'])} nets, "
           f"{len(form['refusals'])} refusals")

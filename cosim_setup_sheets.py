@@ -74,9 +74,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import sexpr_io as sx
-from chiplet_to_kicad_sch import (CHAR_W, GENERATOR, GENERATOR_VERSION, GRID, MARGIN,
-                                  NAME_OFFSET, SCH_VERSION, SETUP_MARKER, WIRE, _FONT,
-                                  _hookup, _is_ident, _label_len, _paper, _place, _prop, _q,
+import sheet_emit as emit
+from chiplet_to_kicad_sch import (CHAR_W, GRID, MARGIN, NAME_OFFSET, SETUP_MARKER, WIRE, _FONT,
+                                  _hookup, _is_ident, _label_len, _place, _prop,
                                   _refusal, _up, uid)
 from sexpr import sanitize_sexpr_token
 
@@ -87,8 +87,7 @@ FORM_VERSION = "1.0"
 PROJECTOR = "chiplet-cosim"
 LIB = "chiplet_cosim"
 LIB_FILE = f"{LIB}.kicad_sym"
-LIB_TABLE = "sym-lib-table"
-SYM_LIB_VERSION = "20241209"
+LIB_TABLE = emit.LIB_TABLE
 
 # The spec's sheet for each sheet role of the form, and the key naming a sheet.
 SPEC_SHEET = {"system": "system", "die": "die", "bench": "subckt", "channel": "subckt"}
@@ -410,15 +409,15 @@ def _lib_symbol(part: Part, shape: _PartShape, name: Optional[str] = None) -> li
     pins = [["pin", "passive", "line",
              ["at", sx.num(x), sx.num(y), str(angle)],
              ["length", sx.num(PIN_LEN)],
-             ["name", _q(pin), _FONT],
-             ["number", _q(pin), _FONT]]
+             ["name", emit.q(pin), _FONT],
+             ["number", emit.q(pin), _FONT]]
             for pin, (x, y, angle) in shape.pins.items()]
     names = ["pin_names", ["offset", sx.num(NAME_OFFSET)]]
     if part.sim:
         names.append(["hide", "yes"])
     fields = [_prop(n, v, (-shape.half_w, -shape.half_h - GRID * (2 + i)), justify="left",
                     show_name=True) for i, (n, v) in enumerate(part.lib_fields)]
-    return ["symbol", _q(name or f"{LIB}:{part.lib}"),
+    return ["symbol", emit.q(name or f"{LIB}:{part.lib}"),
             ["pin_numbers", ["hide", "yes"]], names,
             ["exclude_from_sim", "no" if part.sim else "yes"],
             ["in_bom", "no"], ["on_board", "yes"],
@@ -429,13 +428,13 @@ def _lib_symbol(part: Part, shape: _PartShape, name: Optional[str] = None) -> li
             _prop("Description", f"SPICE {part.lib}" if part.sim
                   else f"co-simulation setup: {part.value}", hide=True),
             *fields,
-            ["symbol", _q(f"{part.lib}_0_1"),
+            ["symbol", emit.q(f"{part.lib}_0_1"),
              ["rectangle",
               ["start", sx.num(-shape.half_w), sx.num(shape.half_h)],
               ["end", sx.num(shape.half_w), sx.num(-shape.half_h)],
               ["stroke", ["width", "0.254"], ["type", "default"]],
               ["fill", ["type", "background"]]]],
-            ["symbol", _q(f"{part.lib}_1_1"), *pins],
+            ["symbol", emit.q(f"{part.lib}_1_1"), *pins],
             ["embedded_fonts", "no"]]
 
 
@@ -451,26 +450,19 @@ def _hidden(name: str, value: str, at) -> list:
 def _instance(part: Part, shape: _PartShape, ox: float, oy: float, sheet: str,
               project: str, key: str) -> list:
     left, below = ox - shape.half_w, oy + shape.half_h
-    node = ["symbol", ["lib_id", _q(f"{LIB}:{part.lib}")],
-            ["at", sx.num(ox), sx.num(oy), "0"],
-            ["unit", "1"],
-            ["exclude_from_sim", "no" if part.sim else "yes"], ["in_bom", "no"],
-            ["on_board", "yes"], ["dnp", "no"],
-            ["uuid", _q(uid("cosim", key, "symbol", part.ref))],
-            _prop("Reference", part.ref, (ox, oy - shape.half_h - 1.27)),
-            _prop("Value", part.value, (left, below + GRID), justify="left"),
-            _prop("Footprint", "", (ox, oy), hide=True),
-            _prop("Datasheet", "", (ox, oy), hide=True),
-            _prop("Description", "", (ox, oy), hide=True)]
-    node += [_prop(n, v, (left, below + GRID * (2 + i)), justify="left", show_name=True)
-             for i, (n, v) in enumerate(part.fields)]
-    node += [_hidden(n, v, (ox, oy)) for n, v in part.hidden]
-    node += [["pin", _q(pin), ["uuid", _q(uid("cosim", key, "pin", part.ref, pin))]]
-             for pin, _, _ in part.pins]
-    node.append(["instances", ["project", _q(project),
-                               ["path", _q(f"/{sheet}"),
-                                ["reference", _q(part.ref)], ["unit", "1"]]]])
-    items = [node]
+    props = [_prop("Reference", part.ref, (ox, oy - shape.half_h - 1.27)),
+             _prop("Value", part.value, (left, below + GRID), justify="left"),
+             _prop("Footprint", "", (ox, oy), hide=True),
+             _prop("Datasheet", "", (ox, oy), hide=True),
+             _prop("Description", "", (ox, oy), hide=True)]
+    props += [_prop(n, v, (left, below + GRID * (2 + i)), justify="left", show_name=True)
+              for i, (n, v) in enumerate(part.fields)]
+    props += [_hidden(n, v, (ox, oy)) for n, v in part.hidden]
+    items = [emit.placed(f"{LIB}:{part.lib}", (ox, oy), uid("cosim", key, "symbol", part.ref),
+                         props, [(pin, uid("cosim", key, "pin", part.ref, pin))
+                                 for pin, _, _ in part.pins],
+                         project=project, sheet_uuid=sheet, ref=part.ref, sim=part.sim,
+                         bom=False)]
     for pin, side, net in part.pins:
         px, py, _ = shape.pins[pin]
         items += _hookup(ox + px, oy - py, side, net, "cosim", key, part.ref, pin)
@@ -501,24 +493,13 @@ def sheet_node(system_name: str, role: str, name: Optional[str], parts: List[Par
     sheet = uid("cosim", "sheet", system_name, key)
     project = Path(path).name[:-len(".kicad_sch")]
     libs, items, page_w, page_h = draw(parts, sheet, project, key, MARGIN)
-    title = ["title_block", ["title", _q(f"{system_name} {key}")],
-             ["comment", "1", _q(f"{SETUP_MARKER} sheet: {role}"
-                                 + (f" {SHEET_KEY[role]} {name}" if name else ""))],
-             ["comment", "2", _q(f"generated from {source_name}; netlist this sheet "
-                                 f"on its own")]]
+    comments = [("1", f"{SETUP_MARKER} sheet: {role}"
+                      + (f" {SHEET_KEY[role]} {name}" if name else "")),
+                ("2", f"generated from {source_name}; netlist this sheet on its own")]
     if role in ("bench", "channel"):
-        title += [["comment", "3", _q(ANNOTATION_NOTE)], ["comment", "4", _q(VALUE_NOTE)]]
-    return ["kicad_sch",
-            ["version", SCH_VERSION],
-            ["generator", _q(GENERATOR)],
-            ["generator_version", _q(GENERATOR_VERSION)],
-            ["uuid", _q(sheet)],
-            _paper(page_w, page_h),
-            title,
-            ["lib_symbols", *libs],
-            *items,
-            ["sheet_instances", ["path", _q("/"), ["page", _q("1")]]],
-            ["embedded_fonts", "no"]]
+        comments += [("3", ANNOTATION_NOTE), ("4", VALUE_NOTE)]
+    return emit.sheet(sheet, emit.paper(page_w, page_h),
+                      emit.title_block(f"{system_name} {key}", *comments), libs, items)
 
 
 def library_text(spec) -> str:
@@ -531,14 +512,9 @@ def library_text(spec) -> str:
         part = Part(kind, kind, kind, [], [(pin, "left", None) for pin in entry["pins"]],
                     lib_fields=_library_fields(kind, entry))
         symbols.append(_lib_symbol(part, _part_shape(part), name=kind))
-    return sx.dumps(["kicad_symbol_lib", ["version", SYM_LIB_VERSION],
-                     ["generator", _q(GENERATOR)],
-                     ["generator_version", _q(GENERATOR_VERSION)], *symbols]) + "\n"
+    return emit.symbol_library(symbols)
 
 
 def table_text() -> str:
     """The project symbol table naming the library beside the sheets."""
-    return sx.dumps(["sym_lib_table", ["version", "7"],
-                     ["lib", ["name", _q(LIB)], ["type", _q("KiCad")],
-                      ["uri", _q(f"${{KIPRJMOD}}/{LIB_FILE}")], ["options", _q("")],
-                      ["descr", _q("co-simulation setup symbols")]]]) + "\n"
+    return emit.lib_table((LIB, LIB_FILE, "co-simulation setup symbols"))
