@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gds2kicad"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn a die or chiplet GDSII into KiCad parts, and routed KiCad designs back into the chiplet assembly format."
 readme = "README.md"
 requires-python = ">=3.10"
