@@ -28,6 +28,9 @@ Released as part of the IHP Open ADK. The release page lists the commit of every
 repository in each release:
 https://ihp-open-adk-docs.readthedocs.io/en/latest/install/00_release.html
 
+This tool has its own version number, in `pyproject.toml`. The release tag, such as
+`v2027.01`, names the whole set of tools. `CITATION.cff` says how to cite this tool.
+
 ## License
 
 GPL-3.0-or-later. See `LICENSE`. The vendored copy in `_vendor/chiplet_format_io`
